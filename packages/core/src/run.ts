@@ -21,6 +21,7 @@ import {
   addBundledFiles,
   inBuildCache,
   importGraph,
+  isBundled,
   isSharedCode,
   toImportUrl,
 } from "./utils/transform.js";
@@ -388,6 +389,7 @@ export async function startRun(
         state.bailed = value;
       },
       abandoned: false,
+      bundled: isBundled(file),
       current: null as Test | null,
     };
 

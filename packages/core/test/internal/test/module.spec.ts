@@ -83,6 +83,15 @@ describe("mock.unmock - restoration", () => {
 });
 
 describe("mock.doMock - input validation", () => {
+  // This file is bundled, its import() of a file of its own never reaches
+  // the module hooks, so the mock would silently do nothing
+  it("throws on a file of your own in a bundled test", () => {
+    expect(() => mock.doMock("./local.ts", () => ({}))).toThrow(
+      'use mock.module("./local.ts", factory)',
+    );
+    expect(listMockedSpecs()).toEqual([]);
+  });
+
   it("throws on empty specifier", () => {
     expect(() => mock.doMock("", () => ({}))).toThrow(
       "non-empty string specifier",

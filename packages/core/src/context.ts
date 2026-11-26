@@ -7,7 +7,10 @@ import { Suite } from "./suite.js";
  * (stalled) can resume later, in the next file's time: what it registers
  * then goes nowhere (see getCurrentSuite).
  */
-export const fileScope = new AsyncLocalStorage<{ abandoned: boolean }>();
+export const fileScope = new AsyncLocalStorage<{
+  abandoned: boolean;
+  bundled?: boolean;
+}>();
 
 export function inAbandonedFile(): boolean {
   return fileScope.getStore()?.abandoned === true;
