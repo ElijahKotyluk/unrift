@@ -4,6 +4,8 @@ Versions are `@unrift/core` / `unrift`.
 
 ## Unreleased
 
+- Watch mode tells your edit to a file unrift wrote, like a `.snap`, by its content too. On a file system that keeps times to the second, a same-size edit right after the write looked like unrift's own and didn't rerun
+
 ## 0.11.2 / 0.12.2 - 2026-11-26
 
 - Types work with `moduleResolution` `node16` and `nodenext`. The `.d.ts` files imported each other without `.js`, so TypeScript errored or, with `skipLibCheck`, found no types

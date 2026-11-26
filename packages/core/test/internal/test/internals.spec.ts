@@ -1,8 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, it, expect, beforeEach } from "@unrift/core";
 import { Test } from "../../../src/test.js";
 import { TaskMode, TaskStatus } from "../../../src/types.js";
+import { isOwnWrite, noteWrite } from "../../../src/utils/ownWrites.js";
 
 describe("Sample Test Suite", () => {
   let value: number = 0;
@@ -162,5 +165,22 @@ describe("async describe guard", () => {
     expect(failed[0].error.message).toContain(
       "describe() callbacks must be synchronous",
     );
+  });
+});
+
+describe("ownWrites", () => {
+  // A file system that keeps times to the second gives a same-size edit
+  // made in the same second the same mtime
+  it("tells a same-size edit from unrift's write when the mtime matches", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "unrift-own-")), "a.snap");
+
+    writeFileSync(file, "a");
+    utimesSync(file, 1000, 1000);
+    noteWrite(file);
+    expect(isOwnWrite(file)).toBe(true);
+
+    writeFileSync(file, "b");
+    utimesSync(file, 1000, 1000);
+    expect(isOwnWrite(file)).toBe(false);
   });
 });

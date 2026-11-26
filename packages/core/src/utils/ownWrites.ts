@@ -1,13 +1,14 @@
 /**
  * What unrift itself wrote, so watch mode can tell its own writes from the
- * user's. Each path is stamped by mtime and size right as it's written: a
- * change after that, even during the same run, changes the stamp.
+ * user's. Each path is stamped by mtime, size and content right as it's
+ * written: a change after that, even during the same run, changes the stamp.
  *
  * A worker sends its stamps with its results (see take in run.ts), the
  * watcher is in the main thread.
  */
 
-import { statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 
 /** Path to its stamp, kept across runs. Only an unchanged path matches. */
@@ -19,7 +20,13 @@ function stamp(path: string): string {
   try {
     const st = statSync(path);
 
-    return `${st.mtimeMs}:${st.size}`;
+    // A file system that keeps times to the second could give a same-size
+    // edit the same mtime, its content tells them apart
+    const hash = st.isFile()
+      ? createHash("sha256").update(readFileSync(path)).digest("hex")
+      : "";
+
+    return `${st.mtimeMs}:${st.size}:${hash}`;
   } catch {
     return "missing";
   }
