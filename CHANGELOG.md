@@ -4,6 +4,8 @@ Versions are `@unrift/core` / `unrift`.
 
 ## Unreleased
 
+- The CLI takes `--flag=value` and combined short flags like `-bu`. Before, `--workers=2` or `--config=x` was read as the file pattern. A flag it doesn't know is an error, not the pattern, and `--timeout` and `--workers` must be whole numbers
+
 ## 0.11.2 / 0.12.2 - 2026-11-26
 
 - Types work with `moduleResolution` `node16` and `nodenext`. The `.d.ts` files imported each other without `.js`, so TypeScript errored or, with `skipLibCheck`, found no types
