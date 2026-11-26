@@ -6,6 +6,7 @@ import { createRequire, isBuiltin } from "node:module";
 import { dirname, extname, isAbsolute, resolve } from "node:path";
 
 import { scanSource, type MockCall } from "../mock/hoist.js";
+import { withFileGlobals } from "./fileGlobals.js";
 import { MODULE_MOCKS_GLOBAL_KEY } from "../mock/module.js";
 
 const NAMESPACE = "unrift-mock";
@@ -64,7 +65,6 @@ export function moduleMockPlugin(
   testFile: string,
   source: string,
   { calls, imports: importStarts }: { calls: MockCall[]; imports: number[] },
-  injected: string,
 ): Plugin {
   const fileKey = createHash("sha256")
     .update(testFile)
@@ -207,7 +207,7 @@ export function moduleMockPlugin(
 
           return {
             // On the first line, the rest keep their numbers
-            contents: `import ${JSON.stringify(`${PRELUDE}:${testFile}`)};${out}`,
+            contents: `import ${JSON.stringify(`${PRELUDE}:${testFile}`)};${withFileGlobals(testFile, out)}`,
             loader: loaderFor(testFile),
             resolveDir: dirname(testFile),
           };
@@ -220,7 +220,8 @@ export function moduleMockPlugin(
       }));
 
       b.onLoad({ filter: /.*/, namespace: PRELUDE }, (args) => ({
-        contents: preludes.get(args.path) ?? "",
+        // The hoisted calls are the test file's code, with its globals
+        contents: withFileGlobals(args.path, preludes.get(args.path) ?? ""),
         loader: loaderFor(args.path),
         resolveDir: dirname(args.path),
         pluginData: { unriftSkip: true },
@@ -228,8 +229,6 @@ export function moduleMockPlugin(
 
       b.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData?.unriftSkip || args.kind === "entry-point") return;
-        // Unrift's own injected file, it isn't the code under test
-        if (args.importer === injected) return;
         // Stand-ins load with an `await`, which `require` can't wait for
         if (args.kind === "require-call" || args.kind === "require-resolve")
           return;

@@ -4,6 +4,8 @@ Versions are `@unrift/core` / `unrift`.
 
 ## Unreleased
 
+- In a bundled test, like a `.ts` one, each file gets its own `__dirname`, `__filename`, `import.meta.url`, `import.meta.dirname` and `require`. Before, they all pointed at the bundle in a temp folder, so `require("./x")`, `join(__dirname, ...)` and `new URL("./x", import.meta.url)` looked in the wrong place. Same for the config file
+
 ## 0.11.2 / 0.12.2 - 2026-11-26
 
 - Types work with `moduleResolution` `node16` and `nodenext`. The `.d.ts` files imported each other without `.js`, so TypeScript errored or, with `skipLibCheck`, found no types
