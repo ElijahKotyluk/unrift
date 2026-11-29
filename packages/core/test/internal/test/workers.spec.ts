@@ -678,13 +678,33 @@ for (let i = 0; i < 2; i++) {
       join(dir, "fixtures.ts"),
       `import { user } from "@/user";\nexport const fixture = user;\n`,
     );
+    // Told apart like Node does in a package with no type: CommonJS with
+    // import( at a line's start and an import in a comment, and an ES module
+    // with only a top-level await
+    writeFileSync(
+      join(dir, "lib/cjs.ts"),
+      `const os: unknown = require("node:os");\nasync function later() {\n  return (\n    import("node:path")\n  );\n}\n/*\nimport { old } from "./old";\n*/\nexports.n = 1;\nvoid later;\nvoid os;\n`,
+    );
+    writeFileSync(
+      join(dir, "lib/tla.ts"),
+      `const x: number = await Promise.resolve(1);\n(globalThis as { tla?: number }).tla = x;\n`,
+    );
+    // A cycle through an import()
+    writeFileSync(
+      join(dir, "cycle-a.ts"),
+      `export const a = 1;\nexport const heavy = () => import("./cycle-b.ts");\n`,
+    );
+    writeFileSync(
+      join(dir, "cycle-b.ts"),
+      `import { a } from "./cycle-a.ts";\nexport const b = a;\n`,
+    );
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nexport const load = () => import("./fixtures.ts");\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [cjs.n, (globalThis as { tla?: number }).tla, a];\n});\n`,
     );
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nit("a", () => expect([state.n, state.kind, state.label, fixture]).toEqual([1, "a", "l", "u"]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nit("a", () => expect([state.n, state.kind, state.label, fixture]).toEqual([1, "a", "l", "u"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, 1]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {
@@ -697,10 +717,15 @@ for (let i = 0; i < 2; i++) {
           "--json",
           ...args,
         ],
-        { encoding: "utf8", cwd: dir, env: { ...process.env, CI: "" } },
+        {
+          encoding: "utf8",
+          cwd: dir,
+          env: { ...process.env, CI: "" },
+          timeout: 20_000,
+        },
       );
 
-      expect([status, JSON.parse(stdout).passed]).toEqual([0, 1]);
+      expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
     }
   });
 

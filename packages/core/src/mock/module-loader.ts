@@ -8,12 +8,13 @@
  * mocks.
  */
 
-import { buildSync } from "esbuild";
+import { buildSync, transformSync } from "esbuild";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { LoadHookSync, ResolveHookSync } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compileFunction } from "node:vm";
 
 import { MOCKS_GLOBAL_KEY, MOCK_URL_PREFIX, registrations } from "./module.js";
 
@@ -347,15 +348,25 @@ function tsFormat(url: string): "module" | "commonjs" | null {
     }
   }
 
-  // No type: by its syntax, like Node
+  // No type: like Node, CommonJS unless it only parses as an ES module, with
+  // import, export, import.meta or a top-level await
   try {
-    return /^\s*(import|export)\b|\bimport\.meta\b/m.test(
-      readFileSync(path, "utf8"),
-    )
-      ? "module"
-      : "commonjs";
+    const js = transformSync(readFileSync(path, "utf8"), {
+      loader: "ts",
+      target: "esnext",
+    }).code;
+
+    compileFunction(js, [
+      "exports",
+      "require",
+      "module",
+      "__filename",
+      "__dirname",
+    ]);
+
+    return "commonjs";
   } catch {
-    return null;
+    return "module";
   }
 }
 

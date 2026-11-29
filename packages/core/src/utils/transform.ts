@@ -406,9 +406,15 @@ export async function importGraph(file: string): Promise<string[]> {
 
     if (start) reach(start, seen, lazy);
 
-    // An import() target with what it imports, if Node loads all of it
+    // An import() target with what it imports, if Node loads all of it.
+    // Each once, a cycle through an import() comes back to one.
+    const tried = new Set<string>();
+
     while (lazy.length > 0) {
       const target = lazy.shift()!;
+
+      if (tried.has(target)) continue;
+      tried.add(target);
       const more = new Set<string>();
       const later: string[] = [];
 
