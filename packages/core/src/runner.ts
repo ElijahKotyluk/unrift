@@ -1455,7 +1455,9 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
         )
         .map(([path]) => path),
       ...[...used].filter(since),
-      ...discoverTestFiles(testDir).filter(since),
+      // A new test file or snapshot, saved or moved in while the OS starts a
+      // watcher. Moved, it keeps its old time: what the run didn't know
+      ...changedUnder(testDir, 0).filter((path) => !known.has(resolve(path))),
       // A build that failed doesn't say what it uses, its whole folder is
       // watched
       ...(stopFallback ? changedUnder(configDir, runStart).filter(since) : []),
