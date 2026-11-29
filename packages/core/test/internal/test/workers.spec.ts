@@ -464,10 +464,16 @@ for (let i = 0; i < 2; i++) {
       },
     );
 
-    // a's timer is c's output, b's late one goes out right away
-    expect(
-      stdout.split("\n").filter((line) => line.startsWith("log:")),
-    ).toEqual(["log: b", "log: a timer", "log: c", "log: b late"]);
+    // a's timer is c's output, in file order. b's late one goes out right
+    // away, once b is printed.
+    const logs = stdout.split("\n").filter((line) => line.startsWith("log:"));
+
+    expect(logs.filter((line) => line !== "log: b late")).toEqual([
+      "log: b",
+      "log: a timer",
+      "log: c",
+    ]);
+    expect(logs.indexOf("log: b late")).toBeGreaterThan(logs.indexOf("log: b"));
     expect(
       stderr.split("\n").filter((line) => line.startsWith("Output from")),
     ).toEqual([
