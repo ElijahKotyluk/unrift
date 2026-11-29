@@ -429,7 +429,10 @@ for (let i = 0; i < 2; i++) {
     // every file is done.
     const specs = {
       a: `it("a", async () => { await until("b"); const t = setInterval(() => { if (!existsSync(join(M, "c"))) return; clearInterval(t); console.log("log: a timer"); mark("a logged"); }, 10); });`,
-      b: `it("b", async () => { mark("b"); await until("c done"); console.log("log: b"); setTimeout(() => console.log("log: b late"), 300); });`,
+      // b's late write starts from its afterAll, the last thing its file
+      // does: what's left once it returns takes a few ms, 300 is the
+      // margin, well under the second a worker gets once every file is done
+      b: `it("b", async () => { mark("b"); await until("c done"); console.log("log: b"); }); afterAll(() => { setTimeout(() => console.log("log: b late"), 300); });`,
       c: `it("c", async () => { mark("c"); await until("a logged"); console.log("log: c"); mark("c done"); });`,
     };
 
@@ -443,7 +446,7 @@ for (let i = 0; i < 2; i++) {
     for (const [name, body] of Object.entries(specs)) {
       writeFileSync(
         join(dir, `test/${name}.spec.ts`),
-        `import { it } from "@unrift/core";\nimport { existsSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nconst M = ${JSON.stringify(dir)};\nconst mark = (name: string) => writeFileSync(join(M, name), "");\nconst until = async (name: string) => { while (!existsSync(join(M, name))) await new Promise((r) => setTimeout(r, 10)); };\n${body}\n`,
+        `import { it, afterAll } from "@unrift/core";\nimport { existsSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nconst M = ${JSON.stringify(dir)};\nconst mark = (name: string) => writeFileSync(join(M, name), "");\nconst until = async (name: string) => { while (!existsSync(join(M, name))) await new Promise((r) => setTimeout(r, 10)); };\n${body}\n`,
       );
     }
 
