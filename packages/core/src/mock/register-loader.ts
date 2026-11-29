@@ -18,8 +18,8 @@ export function registerModuleLoader(): void {
   done = true;
 
   // Errors point at the TypeScript, a bundle's and a compiled file's, like
-  // Vitest
-  setSourceMapsSupport(true);
+  // Vitest. The bundles are cached under node_modules.
+  setSourceMapsSupport(true, { nodeModules: true });
 
   try {
     registerHooks({ resolve, load });

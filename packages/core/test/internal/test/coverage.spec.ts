@@ -7,6 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -159,7 +160,7 @@ it("adds", () => {
     expect(math.branches).toMatchObject({ covered: 0, total: 1 });
   });
 
-  it("points an error in TypeScript Node loads, compiled, at its line", () => {
+  it("points errors at TypeScript lines, compiled or bundled", () => {
     const ws = workspace("compiled-error", {
       // Blank lines and a type esbuild drops, the throw stays on line 7
       "src/boom.ts": `// boom
@@ -171,16 +172,56 @@ export function boom(): never {
   throw new Error("boom");
 }
 `,
+      "src/broken.ts": `// broken
+export const y = ;
+`,
+      // Node loads these .ts files, unrift compiles them
       "test/a.spec.mjs": `import { it } from "@unrift/core";
 import { boom } from "../src/boom.ts";
 it("throws", () => boom());
 `,
+      "test/c.spec.mjs": `import { it } from "@unrift/core";
+import { y } from "../src/broken.ts";
+it("never", () => void y);
+`,
+      // Bundled, its bundle is cached under node_modules
+      "test/b.spec.ts": `import { it } from "@unrift/core";
+type T = number;
+
+it("throws", () => {
+  throw new Error("bundled" + (1 as T));
+});
+`,
     });
 
-    const { report } = ws.run();
-    const stack: string = report.results[0].error.stack;
+    // Where a project's bundles go, unrift's own go to the temp folder
+    const cache = process.env.UNRIFT_CACHE_DIR;
 
-    expect(stack).toContain("src/boom.ts:7:");
+    process.env.UNRIFT_CACHE_DIR = join(
+      tmpdir(),
+      "unrift-test",
+      "node_modules",
+      ".unrift",
+    );
+
+    let report;
+
+    try {
+      ({ report } = ws.run());
+    } finally {
+      if (cache === undefined) delete process.env.UNRIFT_CACHE_DIR;
+      else process.env.UNRIFT_CACHE_DIR = cache;
+    }
+
+    const stack = (file: string) =>
+      report.results.find((r: { description: string }) =>
+        r.description.includes(file),
+      ).error.stack as string;
+    const dir = ws.dir.replace(/\\/g, "/");
+
+    expect(stack("a.spec.mjs")).toContain("src/boom.ts:7:");
+    expect(stack("b.spec.ts")).toContain("test/b.spec.ts:5:");
+    expect(stack("c.spec.mjs")).toContain(`${dir}/src/broken.ts:2:`);
   });
 
   it("maps lines from before inline snapshots were written", () => {

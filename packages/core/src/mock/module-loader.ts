@@ -10,7 +10,7 @@
 
 import { buildSync } from "esbuild";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { LoadHookSync, ResolveHookSync } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -261,25 +261,47 @@ function compile(
   let code = compiled.get(key);
 
   if (!code) {
-    const result = buildSync({
-      // Named by its own name, the map's source resolves from the file
-      stdin: {
-        contents: source,
-        sourcefile: basename(path),
-        resolveDir: dirname(path),
-        loader: "ts",
-      },
-      absWorkingDir: dirname(path),
-      bundle: false,
-      write: false,
-      format: format === "module" ? "esm" : "cjs",
-      platform: "node",
-      target: "node22",
-      sourcemap: "inline",
-      sourcesContent: true,
-      tsconfig: tsconfigFor(path),
-      logLevel: "silent",
-    });
+    let result;
+
+    try {
+      result = buildSync({
+        // Named by its own name, the map's source resolves from the file
+        stdin: {
+          contents: source,
+          sourcefile: basename(path),
+          resolveDir: dirname(path),
+          loader: "ts",
+        },
+        absWorkingDir: dirname(path),
+        bundle: false,
+        write: false,
+        format: format === "module" ? "esm" : "cjs",
+        platform: "node",
+        target: "node22",
+        sourcemap: "inline",
+        sourcesContent: true,
+        tsconfig: tsconfigFor(path),
+        logLevel: "silent",
+      });
+    } catch (err) {
+      // Where in the file, like Node says it
+      const first = (
+        err as {
+          errors?: Array<{
+            text: string;
+            location?: { line: number; column: number } | null;
+          }>;
+        }
+      ).errors?.[0];
+
+      if (!first) throw err;
+
+      const at = first.location
+        ? `:${first.location.line}:${first.location.column + 1}`
+        : "";
+
+      throw new SyntaxError(`${path}${at}: ${first.text}`);
+    }
 
     code = result.outputFiles[0].text;
     compiled.set(key, code);
@@ -291,9 +313,59 @@ function compile(
 }
 
 /** Generates the source for a `unrift-mock:` URL. */
+/**
+ * ES module or CommonJS, for a TypeScript file of the project: Node would
+ * strip it to tell, when its package has no type, and fail on an enum.
+ */
+function tsFormat(url: string): "module" | "commonjs" | null {
+  const bare = url.replace(/[?#].*$/, "");
+
+  if (
+    !bare.startsWith("file:") ||
+    bare.includes("/node_modules/") ||
+    !TS.test(bare)
+  ) {
+    return null;
+  }
+
+  if (bare.endsWith(".mts")) return "module";
+  if (bare.endsWith(".cts")) return "commonjs";
+
+  const path = fileURLToPath(bare);
+
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
+    try {
+      const type = JSON.parse(
+        readFileSync(join(dir, "package.json"), "utf8"),
+      ).type;
+
+      if (type === "module") return "module";
+      if (type === "commonjs") return "commonjs";
+      break;
+    } catch {
+      if (dirname(dir) === dir) break;
+    }
+  }
+
+  // No type: by its syntax, like Node
+  try {
+    return /^\s*(import|export)\b|\bimport\.meta\b/m.test(
+      readFileSync(path, "utf8"),
+    )
+      ? "module"
+      : "commonjs";
+  } catch {
+    return null;
+  }
+}
+
 export const load: LoadHookSync = (url, context, nextLoad) => {
   if (!url.startsWith(MOCK_URL_PREFIX)) {
-    const loaded = nextLoad(url, context);
+    const ts = tsFormat(url);
+    const loaded = nextLoad(
+      url,
+      ts ? { ...context, format: `${ts}-typescript` } : context,
+    );
 
     if (
       url.startsWith("file:") &&
