@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { compileFunction } from "node:vm";
 
 // By path and source
-const detected = new Map<string, "module" | "commonjs">();
+const detected = new Map<string, boolean>();
 
 /**
  * ES module or CommonJS, the way Node tells for a file of the project: by
@@ -30,23 +30,31 @@ export function moduleFormat(path: string): "module" | "commonjs" {
     }
   }
 
+  return writtenAsModule(path) ? "module" : "commonjs";
+}
+
+/**
+ * Whether the file only parses as an ES module: import, export,
+ * import.meta or a top-level await. Whatever its package says.
+ */
+export function writtenAsModule(path: string): boolean {
   let source: string;
 
   try {
     source = readFileSync(path, "utf8");
   } catch {
-    return "commonjs";
+    return false;
   }
 
   const key = createHash("sha256").update(`${path}\0${source}`).digest("hex");
-  let format = detected.get(key);
+  let found = detected.get(key);
 
-  if (!format) {
+  if (found === undefined) {
     try {
       // For the Node it runs on: what V8 can't parse yet, decorators say,
       // is lowered, only module syntax is left to tell
       const js = transformSync(source, {
-        loader: /\.ts$/.test(path) ? "ts" : "js",
+        loader: /\.[cm]?ts$/.test(path) ? "ts" : "js",
         target: "node22",
       }).code;
 
@@ -57,13 +65,13 @@ export function moduleFormat(path: string): "module" | "commonjs" {
         "__filename",
         "__dirname",
       ]);
-      format = "commonjs";
+      found = false;
     } catch {
-      format = "module";
+      found = true;
     }
 
-    detected.set(key, format);
+    detected.set(key, found);
   }
 
-  return format;
+  return found;
 }

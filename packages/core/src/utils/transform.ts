@@ -24,7 +24,7 @@ import {
 } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
-import { moduleFormat } from "./moduleFormat.js";
+import { moduleFormat, writtenAsModule } from "./moduleFormat.js";
 import { tsSpecifiers } from "./tsSpecifiers.js";
 import {
   moduleMockCalls,
@@ -493,6 +493,10 @@ function nodeLoads(
     }
   }
 
+  // Written as an ES module in a CommonJS package: Node gives an import of
+  // it its module.exports, the bundle its exports. Bundled, like before.
+  if (moduleFormat(path) === "commonjs" && writtenAsModule(path)) return false;
+
   if (/\.c[jt]s$/.test(path)) return true;
 
   let text: string;
@@ -506,10 +510,25 @@ function nodeLoads(
   // An ES module, told like Node and the loader tell it, has none of
   // CommonJS: the bundle gives it those, Node doesn't
   const esm = moduleFormat(path) === "module";
-  const commonJs =
-    /\b(__dirname|__filename)\b|(^|[^.\w])require\b|\bmodule\.exports\b|(^|[^.\w])exports\./m;
+  if (!esm) return true;
 
-  return !esm || !commonJs.test(text);
+  // One it declares itself, `const require = createRequire(...)` say, is
+  // its own
+  const declares = (name: string) =>
+    new RegExp(
+      `\\b(const|let|var|function|class)\\s+${name}\\b|\\bimport\\s*\\{[^}]*\\b${name}\\b`,
+    ).test(text);
+  const uses: Record<string, RegExp> = {
+    __dirname: /\b__dirname\b/,
+    __filename: /\b__filename\b/,
+    require: /(^|[^.\w])require\b/m,
+    module: /\bmodule\.exports\b/,
+    exports: /(^|[^.\w])exports\./m,
+  };
+
+  return Object.entries(uses).every(
+    ([name, use]) => !use.test(text) || declares(name),
+  );
 }
 
 const SHARED_CJS = "unrift-shared-cjs";

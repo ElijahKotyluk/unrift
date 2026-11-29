@@ -24,6 +24,7 @@ import {
   isSharedCode,
   toImportUrl,
 } from "./utils/transform.js";
+import { moduleFormat } from "./utils/moduleFormat.js";
 import { takeWrites } from "./utils/ownWrites.js";
 import { assertValidRetries } from "./utils/helpers.js";
 import {
@@ -451,7 +452,9 @@ export async function startRun(
           coverage: !!coverage,
           shared: [...sharedFiles],
           sharedCommonJs: [...sharedFiles].filter(
-            (f) => loadedAsCommonJs(f) || /\.c(j|t)s$/.test(f),
+            // Not loaded yet, an import() a hook runs later say: like Node
+            // will load it
+            (f) => loadedAsCommonJs(f) || moduleFormat(f) === "commonjs",
           ),
         });
         const url = freshImportUrl(built);

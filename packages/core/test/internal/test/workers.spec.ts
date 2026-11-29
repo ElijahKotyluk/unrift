@@ -644,6 +644,60 @@ for (let i = 0; i < 2; i++) {
     expect(run("test/code.spec.ts", "--workers", "2").status).toBe(0);
   });
 
+  it("gives each test file a CommonJS import() target the same way", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/lazy-cjs");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    mkdirSync(join(dir, "cjs-pkg"));
+    writeFileSync(
+      join(dir, "unrift.config.ts"),
+      `export default { testDir: "test", matchers: ["./setup.mts"] };\n`,
+    );
+    // CommonJS by its package, not its extension, and not loaded yet when
+    // the first test file is bundled
+    writeFileSync(
+      join(dir, "cjs-pkg/package.json"),
+      `{ "type": "commonjs" }\n`,
+    );
+    writeFileSync(
+      join(dir, "cjs-pkg/state.ts"),
+      `export default { count: 0 };\n`,
+    );
+    writeFileSync(
+      join(dir, "setup.mts"),
+      `import { beforeEach } from "@unrift/core";\nbeforeEach(async () => {\n  await import("./cjs-pkg/state.ts");\n});\n`,
+    );
+
+    for (const name of ["a", "b"]) {
+      writeFileSync(
+        join(dir, `test/${name}.spec.ts`),
+        `import { it, expect } from "@unrift/core";\nimport state from "../cjs-pkg/state.ts";\nit("${name}", () => expect(state).toEqual({ count: 0 }));\n`,
+      );
+    }
+
+    for (const args of [[], ["--workers", "2"]]) {
+      const { status, stdout } = spawnSync(
+        process.execPath,
+        [
+          resolve(process.cwd(), "bin/unrift.mjs"),
+          "--config",
+          join(dir, "unrift.config.ts"),
+          "--json",
+          ...args,
+        ],
+        {
+          encoding: "utf8",
+          cwd: dir,
+          env: { ...process.env, CI: "" },
+          timeout: 20_000,
+        },
+      );
+
+      expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
+    }
+  });
+
   it("bundles an import() target that imports the matchers module back", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/reach-back");
 
@@ -778,6 +832,11 @@ for (let i = 0; i < 2; i++) {
     mkdirSync(join(dir, "lib/utils"));
     writeFileSync(join(dir, "lib/utils/index.ts"), `exports.u = 1;\n`);
     writeFileSync(join(dir, "lib/a.ts"), `exports.u = require("./utils").u;\n`);
+    // Its own __dirname, Node runs that: shared
+    writeFileSync(
+      join(dir, "dir-state.ts"),
+      `import { dirname } from "node:path";\nimport { fileURLToPath } from "node:url";\nconst __dirname = dirname(fileURLToPath(import.meta.url));\nexport const ds = { n: 0, dir: __dirname.length > 0 };\n`,
+    );
     // A cycle through an import()
     writeFileSync(
       join(dir, "cycle-a.ts"),
@@ -789,11 +848,11 @@ for (let i = 0; i < 2; i++) {
     );
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nexport const more = () => [import("./esm-dir.ts"), import("./plain.js"), import("./outer.ts"), import("./paths.ts")];\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nexport const more = () => [import("./esm-dir.ts"), import("./plain.js"), import("./outer.ts"), import("./paths.ts")];\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (await import("./dir-state.ts")).ds.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
     );
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nimport { where } from "../esm-dir.ts";\nimport { p } from "../plain.js";\nimport { later } from "../outer.ts";\nimport { where as resolvePath } from "../paths.ts";\nit("a", () => expect([state.n, state.kind, state.label, fixture, h, where, p]).toEqual([1, "a", "l", "u", "m", true, "d"]));\nit("lazy", async () => expect([await later(), typeof resolvePath()]).toEqual(["u", "string"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, 1]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nimport { ds } from "../dir-state.ts";\nimport { where } from "../esm-dir.ts";\nimport { p } from "../plain.js";\nimport { later } from "../outer.ts";\nimport { where as resolvePath } from "../paths.ts";\nit("a", () => expect([state.n, ds.n, state.kind, state.label, fixture, h, where, p]).toEqual([1, 1, "a", "l", "u", "m", true, "d"]));\nit("lazy", async () => expect([await later(), typeof resolvePath()]).toEqual(["u", "string"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, 1]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {
