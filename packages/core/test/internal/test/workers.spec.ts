@@ -657,9 +657,12 @@ for (let i = 0; i < 2; i++) {
     // TypeScript project
     writeFileSync(join(dir, "kind.ts"), `export enum Kind { A = "a" }\n`);
     writeFileSync(join(dir, "label.ts"), `export const label = "l";\n`);
+    // An import only used as a type, without `import type`, and a decorator:
+    // Node's type stripping keeps the one and can't run the other
+    writeFileSync(join(dir, "types.ts"), `export interface Shape { n: number }\n`);
     writeFileSync(
       join(dir, "state.ts"),
-      `import { Kind } from "./kind";\nimport { label } from "./label.js";\nexport const state = { n: 0, kind: Kind.A, label };\n`,
+      `import { Kind } from "./kind";\nimport { label } from "./label.js";\nimport { Shape } from "./types.ts";\nconst tag = (c: unknown) => c;\n@tag class Box {}\nvoid Box;\nexport const state: Shape & { kind: Kind; label: string } = { n: 0, kind: Kind.A, label };\n`,
     );
     // Only the bundle resolves a tsconfig path: an import() of it, never
     // run, isn't shared, the test bundles it like before

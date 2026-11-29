@@ -6,7 +6,7 @@
  * each worker thread, hooks don't carry over.
  */
 
-import { registerHooks } from "node:module";
+import { registerHooks, setSourceMapsSupport } from "node:module";
 
 import { load, resolve } from "./module-loader.js";
 import { setHooksInstalled } from "./module.js";
@@ -16,6 +16,10 @@ let done = false;
 export function registerModuleLoader(): void {
   if (done) return;
   done = true;
+
+  // Errors point at the TypeScript, a bundle's and a compiled file's, like
+  // Vitest
+  setSourceMapsSupport(true);
 
   try {
     registerHooks({ resolve, load });

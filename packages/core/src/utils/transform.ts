@@ -472,11 +472,25 @@ function nodeLoads(
     return false;
   }
 
-  const esm = /^\s*(import|export)\b/m.test(text);
+  // An ES module, by its syntax or its package's type, has none of
+  // CommonJS: the bundle gives it those, Node doesn't
+  const esm =
+    /^\s*(import|export)\b/m.test(text) || packageType(path) === "module";
+  const commonJs =
+    /\b(__dirname|__filename)\b|(^|[^.\w])require\s*\(|\bmodule\.exports\b|(^|[^.\w])exports\./m;
 
-  return (
-    !esm || !/\b(__dirname|__filename)\b|(^|[^.\w])require\s*\(/.test(text)
-  );
+  return !esm || !commonJs.test(text);
+}
+
+/** The `type` of the package a file is in. */
+function packageType(path: string): string | undefined {
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
+    try {
+      return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).type;
+    } catch {
+      if (dirname(dir) === dir) return undefined;
+    }
+  }
 }
 
 const SHARED_CJS = "unrift-shared-cjs";

@@ -12,6 +12,8 @@ export type V8ScriptCoverage = {
   scriptId: string;
   url: string;
   functions: V8Function[];
+  /** What ran, when it isn't the file on disk: compiled TypeScript. */
+  source?: string;
 };
 
 // One session for the whole process. Stopping and starting again between

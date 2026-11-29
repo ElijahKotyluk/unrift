@@ -133,6 +133,56 @@ it("hello", () => expect(hello("x")).toBe("hi x"));
     expect(plain.functions).toMatchObject({ covered: 1, total: 1 });
   });
 
+  it("maps TypeScript Node loads, compiled, back to its lines", () => {
+    const ws = workspace("compiled", {
+      "src/math.ts": MATH,
+      // Not bundled: Node loads math.ts, unrift compiles it
+      "test/a.spec.mjs": `import { it, expect } from "@unrift/core";
+import { add, sign } from "../src/math.ts";
+it("adds", () => {
+  expect(add(1, 2)).toBe(3);
+  expect(sign(1)).toBe("pos");
+});
+`,
+    });
+
+    const { status, report } = ws.run("--coverage");
+
+    expect(status).toBe(0);
+
+    const math = fileIn(report, "src/math.ts")!;
+
+    // The same as bundled
+    expect(math.uncoveredLines).toEqual([12, 13, 16, 17, 18, 19]);
+    expect(math.lines).toMatchObject({ covered: 8, total: 14 });
+    expect(math.functions).toMatchObject({ covered: 2, total: 3 });
+    expect(math.branches).toMatchObject({ covered: 0, total: 1 });
+  });
+
+  it("points an error in TypeScript Node loads, compiled, at its line", () => {
+    const ws = workspace("compiled-error", {
+      // Blank lines and a type esbuild drops, the throw stays on line 7
+      "src/boom.ts": `// boom
+
+export interface Opts { loud: boolean }
+
+export function boom(): never {
+
+  throw new Error("boom");
+}
+`,
+      "test/a.spec.mjs": `import { it } from "@unrift/core";
+import { boom } from "../src/boom.ts";
+it("throws", () => boom());
+`,
+    });
+
+    const { report } = ws.run();
+    const stack: string = report.results[0].error.stack;
+
+    expect(stack).toContain("src/boom.ts:7:");
+  });
+
   it("maps lines from before inline snapshots were written", () => {
     // Plain JS, so coverage reads it from disk after the run
     const ws = workspace("inline", {

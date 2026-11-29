@@ -9,13 +9,10 @@
  */
 
 import { buildSync } from "esbuild";
-import { existsSync, statSync } from "node:fs";
-import {
-  stripTypeScriptTypes,
-  type LoadHookSync,
-  type ResolveHookSync,
-} from "node:module";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import type { LoadHookSync, ResolveHookSync } from "node:module";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MOCKS_GLOBAL_KEY, MOCK_URL_PREFIX, registrations } from "./module.js";
@@ -224,24 +221,6 @@ function resolveLikeTypeScript(
   }
 }
 
-/** Whether Node's type stripping takes `source`, it can't do an enum say. */
-function strips(source: string): boolean {
-  // Experimental in Node 22 and 24, it would warn the first time
-  const emit = process.emitWarning;
-
-  process.emitWarning = () => {};
-
-  try {
-    stripTypeScriptTypes(source);
-
-    return true;
-  } catch {
-    return false;
-  } finally {
-    process.emitWarning = emit;
-  }
-}
-
 /** The nearest tsconfig.json, the bundle uses it too. */
 function tsconfigFor(path: string): string | undefined {
   for (let dir = dirname(path); ; dir = dirname(dir)) {
@@ -252,13 +231,23 @@ function tsconfigFor(path: string): string | undefined {
   }
 }
 
-// By path, mtime and format
+// By source and format
 const compiled = new Map<string, string>();
+// What each file was last compiled to
+const latest = new Map<string, string>();
 
 /**
- * Compiles a TypeScript file of the project that Node's type stripping
- * can't do, like Vitest and a bundle do. Only then: stripped, every line and
- * column stays where it is for coverage, errors and inline snapshots.
+ * What Node runs for a TypeScript file of the project, with its inline
+ * source map, so coverage, errors and inline snapshots can map it back.
+ */
+export function compiledSource(path: string): string | undefined {
+  return latest.get(path);
+}
+
+/**
+ * Compiles a TypeScript file of the project like the bundle and Vitest do,
+ * not with Node's type stripping: an enum, a decorator or an import only
+ * used as a type works the same either way.
  */
 function compile(
   url: string,
@@ -266,31 +255,37 @@ function compile(
   format: "module" | "commonjs",
 ): string {
   const path = fileURLToPath(url.replace(/[?#].*$/, ""));
-  const key = `${path}\0${statSync(path).mtimeMs}\0${format}`;
-  const cached = compiled.get(key);
+  const key = createHash("sha256")
+    .update(`${path}\0${format}\0${source}`)
+    .digest("hex");
+  let code = compiled.get(key);
 
-  if (cached) return cached;
+  if (!code) {
+    const result = buildSync({
+      // Named by its own name, the map's source resolves from the file
+      stdin: {
+        contents: source,
+        sourcefile: basename(path),
+        resolveDir: dirname(path),
+        loader: "ts",
+      },
+      absWorkingDir: dirname(path),
+      bundle: false,
+      write: false,
+      format: format === "module" ? "esm" : "cjs",
+      platform: "node",
+      target: "node22",
+      sourcemap: "inline",
+      sourcesContent: true,
+      tsconfig: tsconfigFor(path),
+      logLevel: "silent",
+    });
 
-  const result = buildSync({
-    stdin: {
-      contents: source,
-      sourcefile: path,
-      resolveDir: dirname(path),
-      loader: "ts",
-    },
-    bundle: false,
-    write: false,
-    format: format === "module" ? "esm" : "cjs",
-    platform: "node",
-    target: "node22",
-    sourcemap: "inline",
-    sourcesContent: true,
-    tsconfig: tsconfigFor(path),
-    logLevel: "silent",
-  });
-  const code = result.outputFiles[0].text;
+    code = result.outputFiles[0].text;
+    compiled.set(key, code);
+  }
 
-  compiled.set(key, code);
+  latest.set(path, code);
 
   return code;
 }
@@ -314,9 +309,6 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
         loaded.format === "commonjs-typescript")
     ) {
       const source = String(loaded.source ?? "");
-
-      if (strips(source)) return loaded;
-
       const format =
         loaded.format === "module-typescript" ? "module" : "commonjs";
 
