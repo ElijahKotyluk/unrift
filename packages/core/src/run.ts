@@ -358,6 +358,18 @@ export async function startRun(
     ).flat(),
   ]);
   const matcherUrls = new Set(matchers.map((m) => m.url));
+  // Once a run, a shared file's kind doesn't change during it
+  const formats = new Map<string, boolean>();
+  const commonJsFile = (file: string) => {
+    let commonJs = formats.get(file);
+
+    if (commonJs === undefined) {
+      commonJs = moduleFormat(file) === "commonjs";
+      formats.set(file, commonJs);
+    }
+
+    return commonJs;
+  };
 
   // Watched like a test's imports
   addBundledFiles({
@@ -454,7 +466,7 @@ export async function startRun(
           sharedCommonJs: [...sharedFiles].filter(
             // Not loaded yet, an import() a hook runs later say: like Node
             // will load it
-            (f) => loadedAsCommonJs(f) || moduleFormat(f) === "commonjs",
+            (f) => loadedAsCommonJs(f) || commonJsFile(f),
           ),
         });
         const url = freshImportUrl(built);

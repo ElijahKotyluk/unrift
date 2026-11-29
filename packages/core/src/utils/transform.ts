@@ -516,7 +516,8 @@ function nodeLoads(
   // its own
   const declares = (name: string) =>
     new RegExp(
-      `\\b(const|let|var|function|class)\\s+${name}\\b|\\bimport\\s*\\{[^}]*\\b${name}\\b`,
+      // Not `declare const require`, TypeScript drops that
+      `(?<!\\bdeclare\\s+)\\b(const|let|var|function|class)\\s+${name}\\b|\\bimport\\s*\\{[^}]*\\b${name}\\b`,
     ).test(text);
   const uses: Record<string, RegExp> = {
     __dirname: /\b__dirname\b/,
