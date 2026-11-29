@@ -712,6 +712,24 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("reruns for a test file deleted during the first run", async () => {
+    const ws = workspace("deleted-first", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/b.spec.ts": `import { it } from "@unrift/core";\nit("b", () => {});\n`,
+      "test/z.spec.ts": `import { it } from "@unrift/core";\nimport { writeFileSync } from "node:fs";\nit("z", async () => {\n  writeFileSync(process.env.STARTED!, "");\n  await new Promise((r) => setTimeout(r, 1000));\n});\n`,
+    });
+    const started = join(ws.dir, "started");
+    const w = watchWith({ STARTED: started }, ws.dir);
+
+    try {
+      expect(await w.waitFor(() => existsSync(started))).toBe(true);
+      rmSync(join(ws.dir, "test/b.spec.ts"));
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a test file moved in during the first run", async () => {
     const ws = workspace("moved-first", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,

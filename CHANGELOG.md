@@ -7,6 +7,7 @@ Versions are `@unrift/core` / `unrift`.
 - Watch mode reruns for a save made during the first run or while the watchers start, it looks at the files again once they're up. Before, that save was missed
 - Watch mode doesn't rerun for an event for a file that didn't change since the last run started, like Jest. macOS can report a write from before watching started late, or one save twice
 - Breaking: in the test dir, watch mode reruns for a test file, a snapshot, a file the last run used, or one that was there when it started, a fixture a test reads say. Like Vitest and Jest, a new file that's none of those doesn't rerun until a run uses it. A file a test makes and removes never reruns, before a late macOS event for one could, and a delete reported twice could be missed
+- Watch mode doesn't rerun for what an editor or the OS writes in the test dir, like Vim's swap files or `.DS_Store`
 
 ## 0.11.2 / 0.12.2 - 2026-11-26
 

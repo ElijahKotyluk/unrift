@@ -1309,13 +1309,16 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       // Changed since: known, but like nothing it is now, so it's looked at.
       // So is a test file the run didn't find, moved in with its old time.
       // Gone stays gone, a file a test made and removed say.
+      const testFile =
+        isSubpath(full, testDir) && isTestFileName(basename(full));
+      // A test file the run found and that's gone now was deleted during
+      // it, unlike a temp file a test made, which it never found
       const changed =
         before !== undefined &&
-        stamp !== "missing" &&
-        (!(Number(stamp.split(":")[0]) < before) ||
-          (isSubpath(full, testDir) &&
-            isTestFileName(basename(full)) &&
-            !lastTestFiles.has(full)));
+        (stamp === "missing"
+          ? testFile && lastTestFiles.has(full)
+          : !(Number(stamp.split(":")[0]) < before) ||
+            (testFile && !lastTestFiles.has(full)));
 
       next.set(full, changed ? "changed" : stamp);
     };
