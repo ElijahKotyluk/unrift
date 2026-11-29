@@ -297,12 +297,43 @@ function compile(
     }
 
     code = result.outputFiles[0].text;
+
+    if (format === "commonjs") code = requireByName(code, dirname(path));
     compiled.set(key, code);
   }
 
   latest.set(path, code);
 
   return code;
+}
+
+/**
+ * A relative require() in compiled CommonJS, by the name of the TypeScript
+ * file it finds: Node 22 doesn't take the resolve hook's answer for a
+ * require() in a file the hook gave the source of. Only one Node's own
+ * CommonJS lookup can't find.
+ */
+function requireByName(code: string, dir: string): string {
+  return code.replace(
+    /\brequire\((["'])(\.\.?\/[^"']+)\1\)/g,
+    (call, quote: string, spec: string) => {
+      const plain = [
+        spec,
+        `${spec}.js`,
+        `${spec}.json`,
+        `${spec}/index.js`,
+        `${spec}/package.json`,
+      ];
+
+      if (plain.some((name) => existsSync(join(dir, name)))) return call;
+
+      const found = tsSpecifiers(spec).find((name) =>
+        existsSync(join(dir, name)),
+      );
+
+      return found ? `require(${quote}${found}${quote})` : call;
+    },
+  );
 }
 
 /** Generates the source for a `unrift-mock:` URL. */
