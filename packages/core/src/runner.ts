@@ -1292,11 +1292,13 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       const full = resolve(path);
       const stamp = stampOf(full);
 
-      if (before !== undefined && !(Number(stamp.split(":")[0]) < before)) {
-        return;
-      }
-
-      next.set(full, stamp);
+      // Changed since: known, but like nothing it is now, so it's looked at
+      next.set(
+        full,
+        before !== undefined && !(Number(stamp.split(":")[0]) < before)
+          ? "changed"
+          : stamp,
+      );
     };
     const walk = (d: string) => {
       let entries;
@@ -1320,6 +1322,9 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     };
 
     walk(testDir);
+    // A build that failed doesn't say what it uses, the config's folder is
+    // all known
+    if (stopFallback) walk(configDir);
     for (const path of [...usedFiles(), ...also]) add(path);
     known = next;
   };
@@ -1337,7 +1342,9 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       full.endsWith(".snap") ||
       basename(full) === "__snapshots__" ||
       wasUsed(full, usedFiles()) ||
-      (stopFallback !== null && isSubpath(full, configDir))
+      // There when the run started, or there now: one a test made and
+      // removed isn't
+      (stopFallback !== null && isSubpath(full, configDir) && existsSync(full))
     );
   };
   // Like Jest, one as the last run started with is stale: an event that
@@ -1366,8 +1373,19 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     try {
       for (const name of readdirSync(full)) {
         if (name.startsWith(".") || name === "node_modules") continue;
-        if (statSync(join(full, name)).isDirectory()) continue;
-        if (isChange(join(full, name))) return true;
+
+        const child = join(full, name);
+
+        // A folder in it already known has its own watcher. A new one, moved
+        // in say, reported only by its name: what's in it is new.
+        if (
+          statSync(child).isDirectory() &&
+          [...known.keys()].some((path) => path.startsWith(child + sep))
+        ) {
+          continue;
+        }
+
+        if (isChange(child)) return true;
       }
     } catch {
       return false;

@@ -468,6 +468,76 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("reruns for a folder moved in with its tests further down", async () => {
+    const ws = workspace("moved-folder", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+      "staging/feat/unit/n.spec.ts": `import { it } from "@unrift/core";\nit("nested", () => {});\n`,
+    });
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      renameSync(join(ws.dir, "staging/feat"), join(ws.dir, "test/feat"));
+      expect(await w.waitFor(() => w.out.text.includes("nested"))).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("reruns for a fixture saved during the first run, and after", async () => {
+    const ws = workspace("fixture-first", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/data.txt": "1\n",
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nimport { writeFileSync } from "node:fs";\nit("a", async () => {\n  writeFileSync(process.env.STARTED!, "");\n  await new Promise((r) => setTimeout(r, 1000));\n});\n`,
+    });
+    const started = join(ws.dir, "started");
+    const data = join(ws.dir, "test/data.txt");
+    const w = watchWith({ STARTED: started }, ws.dir);
+
+    try {
+      expect(await w.waitFor(() => existsSync(started))).toBe(true);
+      writeFileSync(data, "2\n");
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await w.waitFor(() => w.out.text.split("for changes").length === 3);
+      writeFileSync(data, "33\n");
+      expect(await w.waitFor(() => w.reruns() === 2)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("doesn't rerun for a test's temp file while a build fails", async () => {
+    const ws = workspace("fallback-temp", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/broken.spec.ts": `import { it } from "@unrift/core";\nit("broken", () => {\n`,
+    });
+    const tmp = JSON.stringify(join(ws.dir, "test/tmp.json"));
+
+    ws.write(
+      "test/temp.spec.ts",
+      `import { it } from "@unrift/core";\nimport { rmSync, writeFileSync } from "node:fs";\nit("temp", async () => {\n  writeFileSync(${tmp}, "{}");\n  await new Promise((r) => setTimeout(r, 300));\n  rmSync(${tmp});\n});\n`,
+    );
+    const broken = join(ws.dir, "test/broken.spec.ts");
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      writeFileSync(broken, readFileSync(broken, "utf8") + "\n");
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2500);
+      expect(w.reruns()).toBe(1);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a save made before the watchers were up", async () => {
     const ws = workspace("before-watch", {
       "src/value.ts": `export const value = 1;\n`,
