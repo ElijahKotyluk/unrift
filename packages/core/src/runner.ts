@@ -830,6 +830,16 @@ function modifiedSince(path: string, time: number): boolean {
   }
 }
 
+// What an editor or the OS writes next to a file: Vim's swap files and the
+// one it checks it can write with, Emacs' lock, autosave and backup files,
+// JetBrains' save files, Finder's .DS_Store
+const EDITOR_FILE =
+  /^(\.DS_Store|4913|\..+\.sw[a-p]x?|\.#.*|#.*#|.*~|.*___jb_(tmp|old)___)$/;
+
+function isEditorFile(path: string): boolean {
+  return EDITOR_FILE.test(basename(path));
+}
+
 /**
  * The files under `dir` changed at `time` or later, in the folders
  * watchRecursive watches.
@@ -1294,16 +1304,20 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       const full = resolve(path);
       const stamp = stampOf(full);
 
+      if (isEditorFile(full)) return;
+
       // Changed since: known, but like nothing it is now, so it's looked at.
+      // So is a test file the run didn't find, moved in with its old time.
       // Gone stays gone, a file a test made and removed say.
-      next.set(
-        full,
+      const changed =
         before !== undefined &&
-          stamp !== "missing" &&
-          !(Number(stamp.split(":")[0]) < before)
-          ? "changed"
-          : stamp,
-      );
+        stamp !== "missing" &&
+        (!(Number(stamp.split(":")[0]) < before) ||
+          (isSubpath(full, testDir) &&
+            isTestFileName(basename(full)) &&
+            !lastTestFiles.has(full)));
+
+      next.set(full, changed ? "changed" : stamp);
     };
     const walk = (d: string) => {
       let entries;
@@ -1344,6 +1358,8 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // uses isn't known, anything under the config's folder is part of it.
   const counts = (path: string) => {
     const full = resolve(path);
+
+    if (isEditorFile(full)) return false;
 
     // Gone: only if it was there for the last run. One a test made, used
     // and removed, a temp import say, wasn't.

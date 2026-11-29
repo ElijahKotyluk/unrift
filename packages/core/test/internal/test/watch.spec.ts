@@ -8,8 +8,10 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -668,13 +670,69 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
       // Keeps the first run going
       "test/b.spec.ts": `import { it } from "@unrift/core";\nimport { writeFileSync } from "node:fs";\nit("b", async () => {\n  writeFileSync(process.env.STARTED!, "");\n  await new Promise((r) => setTimeout(r, 1000));\n});\n`,
     });
-    const started = join(ws.dir, "started");
+    // Outside the config's folder: while the build fails, a file there is a
+    // change too
+    const started = join(tmpdir(), `unrift-fix-first-${process.pid}`);
+
+    rmSync(started, { force: true });
     const w = watchWith({ STARTED: started }, ws.dir);
 
     try {
       expect(await w.waitFor(() => existsSync(started))).toBe(true);
       ws.write("src/helper.ts", `export const v = 1;\n`);
       expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("doesn't rerun for what an editor or the OS writes", async () => {
+    const ws = workspace("editor-files", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+      "test/.a.spec.ts.swp": "1",
+      "test/.DS_Store": "1",
+    });
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      // Vim writes its swap file while you type, and removes it once done
+      writeFileSync(join(ws.dir, "test/.a.spec.ts.swp"), "22");
+      writeFileSync(join(ws.dir, "test/.DS_Store"), "22");
+      await sleep(1500);
+      rmSync(join(ws.dir, "test/.a.spec.ts.swp"));
+      await sleep(1500);
+      expect(w.reruns()).toBe(0);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("reruns for a test file moved in during the first run", async () => {
+    const ws = workspace("moved-first", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nimport { writeFileSync } from "node:fs";\nit("a", async () => {\n  writeFileSync(process.env.STARTED!, "");\n  await new Promise((r) => setTimeout(r, 1000));\n});\n`,
+      "staging/m.spec.ts": `import { it } from "@unrift/core";\nit("moved in first", () => {});\n`,
+    });
+    const started = join(ws.dir, "started");
+
+    // A move keeps the file's old time
+    utimesSync(join(ws.dir, "staging/m.spec.ts"), 1000, 1000);
+    const w = watchWith({ STARTED: started }, ws.dir);
+
+    try {
+      expect(await w.waitFor(() => existsSync(started))).toBe(true);
+      renameSync(
+        join(ws.dir, "staging/m.spec.ts"),
+        join(ws.dir, "test/m.spec.ts"),
+      );
+      expect(
+        await w.waitFor(() => w.out.text.includes("moved in first")),
+      ).toBe(true);
     } finally {
       w.kill();
     }
