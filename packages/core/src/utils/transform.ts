@@ -411,33 +411,42 @@ export async function importGraph(
 
     if (start) reach(start, seen, lazy);
 
-    // An import() target with what it imports, if Node loads all of it.
-    // Each once, a cycle through an import() comes back to one.
-    const tried = new Set<string>();
     // One that imports a matchers module back would keep the first test
     // file's copy of it, bundled it gets each file's
     const own = new Set([file, ...matchers].map((f) => safeRealpath(f)));
+    // What an import() target reaches, its own import() targets too: Node
+    // runs those unbundled once it's shared
+    const closure = (from: string, found: Set<string>) => {
+      if (found.has(from) || !inputs[from]) return;
+      found.add(from);
 
-    while (lazy.length > 0) {
-      const target = lazy.shift()!;
+      for (const edge of inputs[from].imports) {
+        if (
+          !edge.external &&
+          (edge.kind === "import-statement" ||
+            edge.kind === "require-call" ||
+            edge.kind === "dynamic-import")
+        ) {
+          closure(edge.path, found);
+        }
+      }
+    };
 
-      if (tried.has(target)) continue;
-      tried.add(target);
-      const more = new Set<string>();
-      const later: string[] = [];
+    // Each import() target with all it reaches, if Node loads all of it
+    for (const target of new Set(lazy)) {
+      const all = new Set<string>();
 
-      reach(target, more, later);
+      closure(target, all);
 
-      const fresh = [...more].filter((input) => !seen.has(input));
+      const fresh = [...all].filter((input) => !seen.has(input));
 
       if (
-        ![...more].some((input) =>
+        ![...all].some((input) =>
           own.has(safeRealpath(resolve(projectRoot, input))),
         ) &&
         fresh.every((input) => nodeLoads(input, inputs, projectRoot))
       ) {
         for (const input of fresh) seen.add(input);
-        lazy.push(...later);
       }
     }
 
@@ -498,7 +507,7 @@ function nodeLoads(
   // CommonJS: the bundle gives it those, Node doesn't
   const esm = moduleFormat(path) === "module";
   const commonJs =
-    /\b(__dirname|__filename)\b|(^|[^.\w])require\s*\(|\bmodule\.exports\b|(^|[^.\w])exports\./m;
+    /\b(__dirname|__filename)\b|(^|[^.\w])require\b|\bmodule\.exports\b|(^|[^.\w])exports\./m;
 
   return !esm || !commonJs.test(text);
 }

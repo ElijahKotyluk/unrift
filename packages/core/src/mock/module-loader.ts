@@ -325,7 +325,8 @@ function requireByName(code: string, dir: string): string {
         `${spec}/package.json`,
       ];
 
-      if (plain.some((name) => existsSync(join(dir, name)))) return call;
+      // A folder by its name alone is no file, its index.ts may be
+      if (plain.some((name) => isFile(join(dir, name)))) return call;
 
       const found = tsSpecifiers(spec).find((name) =>
         existsSync(join(dir, name)),
@@ -334,6 +335,14 @@ function requireByName(code: string, dir: string): string {
       return found ? `require(${quote}${found}${quote})` : call;
     },
   );
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** Generates the source for a `unrift-mock:` URL. */

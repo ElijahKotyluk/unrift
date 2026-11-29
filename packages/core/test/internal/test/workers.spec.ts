@@ -656,7 +656,12 @@ for (let i = 0; i < 2; i++) {
     // Shared, fixtures.ts would keep the first file's copy of setup.ts
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nexport const db: string[] = [];\nexport const seedLater = () => import("./fixtures.ts");\nbeforeEach(() => {\n  db.length = 0;\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nexport const db: string[] = [];\nexport const seedLater = () => import("./outer.ts");\nbeforeEach(() => {\n  db.length = 0;\n});\n`,
+    );
+    // Two import()s away, Node would run outer.ts's unbundled
+    writeFileSync(
+      join(dir, "outer.ts"),
+      `export const loadSeed = async () => (await import("./fixtures.ts")).seed();\n`,
     );
     writeFileSync(
       join(dir, "fixtures.ts"),
@@ -666,7 +671,7 @@ for (let i = 0; i < 2; i++) {
     for (const name of ["a", "b"]) {
       writeFileSync(
         join(dir, `test/${name}.spec.ts`),
-        `import { it, expect } from "@unrift/core";\nimport { db } from "../setup.ts";\nimport { seed } from "../fixtures.ts";\nit("${name}", () => {\n  seed();\n  expect(db).toEqual(["row"]);\n});\n`,
+        `import { it, expect } from "@unrift/core";\nimport { db } from "../setup.ts";\nimport { loadSeed } from "../outer.ts";\nit("${name}", async () => {\n  await loadSeed();\n  expect(db).toEqual(["row"]);\n});\n`,
       );
     }
 
@@ -759,6 +764,20 @@ for (let i = 0; i < 2; i++) {
       join(dir, "plain.js"),
       `import { d } from "./dep";\nexport const p = d;\n`,
     );
+    // An import() target whose own import() reaches a tsconfig path
+    writeFileSync(
+      join(dir, "outer.ts"),
+      `export const later = async () => (await import("./fixtures.ts")).fixture;\n`,
+    );
+    // require.resolve in an ES module, only the bundle gives it require
+    writeFileSync(
+      join(dir, "paths.ts"),
+      `export const where = () => require.resolve("node:path");\n`,
+    );
+    // A folder by name, its index.ts
+    mkdirSync(join(dir, "lib/utils"));
+    writeFileSync(join(dir, "lib/utils/index.ts"), `exports.u = 1;\n`);
+    writeFileSync(join(dir, "lib/a.ts"), `exports.u = require("./utils").u;\n`);
     // A cycle through an import()
     writeFileSync(
       join(dir, "cycle-a.ts"),
@@ -770,11 +789,11 @@ for (let i = 0; i < 2; i++) {
     );
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nexport const more = () => [import("./esm-dir.ts"), import("./plain.js")];\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nexport const more = () => [import("./esm-dir.ts"), import("./plain.js"), import("./outer.ts"), import("./paths.ts")];\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
     );
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nimport { where } from "../esm-dir.ts";\nimport { p } from "../plain.js";\nit("a", () => expect([state.n, state.kind, state.label, fixture, h, where, p]).toEqual([1, "a", "l", "u", "m", true, "d"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, "a", 1, 1, 1]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nimport { where } from "../esm-dir.ts";\nimport { p } from "../plain.js";\nimport { later } from "../outer.ts";\nimport { where as resolvePath } from "../paths.ts";\nit("a", () => expect([state.n, state.kind, state.label, fixture, h, where, p]).toEqual([1, "a", "l", "u", "m", true, "d"]));\nit("lazy", async () => expect([await later(), typeof resolvePath()]).toEqual(["u", "string"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, 1]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {
@@ -795,7 +814,7 @@ for (let i = 0; i < 2; i++) {
         },
       );
 
-      expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
+      expect([status, JSON.parse(stdout).passed]).toEqual([0, 3]);
     }
   });
 
