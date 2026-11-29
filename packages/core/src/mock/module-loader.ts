@@ -9,8 +9,13 @@
  */
 
 import { buildSync } from "esbuild";
-import type { LoadHookSync, ResolveHookSync } from "node:module";
-import { dirname } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import {
+  stripTypeScriptTypes,
+  type LoadHookSync,
+  type ResolveHookSync,
+} from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MOCKS_GLOBAL_KEY, MOCK_URL_PREFIX, registrations } from "./module.js";
@@ -125,7 +130,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   // Only imports, like module.register() hooks were. A require() inside a
   // package keeps the real module.
   if (context.conditions.includes("require")) {
-    const resolved = nextResolve(specifier, context);
+    const resolved = resolveLikeTypeScript(specifier, context, nextResolve);
 
     // Loaded with them all the same, a require() the import graph can't see
     noteLoad(resolved.url);
@@ -172,8 +177,13 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
 };
 
 const TS = /\.[cm]?ts$/;
-// What a TypeScript project imports a file by: no extension, or .js for .ts
-const TRY = [".ts", ".mts", ".cts", ".tsx", ".js", "/index.ts", "/index.js"];
+// What a TypeScript project imports a file by: .js for .ts, or no extension
+const SWAP: Record<string, string> = {
+  ".js": ".ts",
+  ".mjs": ".mts",
+  ".cjs": ".cts",
+};
+const TRY = [".ts", ".mts", ".cts", ".js", "/index.ts", "/index.js"];
 
 /**
  * Node only finds a file by its full name. A TypeScript file of the project
@@ -197,11 +207,14 @@ function resolveLikeTypeScript(
       throw err;
     }
 
-    const base = specifier.replace(/\.js$/, "");
+    const ext = /\.[cm]?js$/.exec(specifier)?.[0];
+    const tries = ext
+      ? [specifier.slice(0, -ext.length) + SWAP[ext]]
+      : TRY.map((t) => specifier + t);
 
-    for (const ext of TRY) {
+    for (const attempt of tries) {
       try {
-        return nextResolve(base + ext, context);
+        return nextResolve(attempt, context);
       } catch {
         // The next one
       }
@@ -211,14 +224,60 @@ function resolveLikeTypeScript(
   }
 }
 
+/** Whether Node's type stripping takes `source`, it can't do an enum say. */
+function strips(source: string): boolean {
+  // Experimental in Node 22 and 24, it would warn the first time
+  const emit = process.emitWarning;
+
+  process.emitWarning = () => {};
+
+  try {
+    stripTypeScriptTypes(source);
+
+    return true;
+  } catch {
+    return false;
+  } finally {
+    process.emitWarning = emit;
+  }
+}
+
+/** The nearest tsconfig.json, the bundle uses it too. */
+function tsconfigFor(path: string): string | undefined {
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
+    const found = join(dir, "tsconfig.json");
+
+    if (existsSync(found)) return found;
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+// By path, mtime and format
+const compiled = new Map<string, string>();
+
 /**
- * Compiles a TypeScript file of the project, Node's type stripping can't do
- * an enum or a namespace. Bundled, esbuild does, so does Vitest.
+ * Compiles a TypeScript file of the project that Node's type stripping
+ * can't do, like Vitest and a bundle do. Only then: stripped, every line and
+ * column stays where it is for coverage, errors and inline snapshots.
  */
-function compile(url: string, format: "module" | "commonjs"): string {
+function compile(
+  url: string,
+  source: string,
+  format: "module" | "commonjs",
+): string {
   const path = fileURLToPath(url.replace(/[?#].*$/, ""));
+  const key = `${path}\0${statSync(path).mtimeMs}\0${format}`;
+  const cached = compiled.get(key);
+
+  if (cached) return cached;
+
   const result = buildSync({
-    entryPoints: [path],
+    stdin: {
+      contents: source,
+      sourcefile: path,
+      resolveDir: dirname(path),
+      loader: "ts",
+    },
     bundle: false,
     write: false,
     format: format === "module" ? "esm" : "cjs",
@@ -226,11 +285,14 @@ function compile(url: string, format: "module" | "commonjs"): string {
     target: "node22",
     sourcemap: "inline",
     sourcesContent: true,
-    absWorkingDir: dirname(path),
+    tsconfig: tsconfigFor(path),
     logLevel: "silent",
   });
+  const code = result.outputFiles[0].text;
 
-  return result.outputFiles[0].text;
+  compiled.set(key, code);
+
+  return code;
 }
 
 /** Generates the source for a `unrift-mock:` URL. */
@@ -251,10 +313,18 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
       (loaded.format === "module-typescript" ||
         loaded.format === "commonjs-typescript")
     ) {
+      const source = String(loaded.source ?? "");
+
+      if (strips(source)) return loaded;
+
       const format =
         loaded.format === "module-typescript" ? "module" : "commonjs";
 
-      return { format, source: compile(url, format), shortCircuit: true };
+      return {
+        format,
+        source: compile(url, source, format),
+        shortCircuit: true,
+      };
     }
 
     return loaded;

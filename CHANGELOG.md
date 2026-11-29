@@ -4,8 +4,8 @@ Versions are `@unrift/core` / `unrift`.
 
 ## Unreleased
 
-- What a `matchers` module imports with `import()`, in a hook say, is the same module a test file imports, like Vitest's setup files. Before, a bundled test got its own copy
-- TypeScript files of the project that Node loads, like what a `matchers` module imports, are compiled with esbuild. An `enum` or a `namespace` works, and an import without an extension, or with `.js` for a `.ts` file, finds it. Before, Node's type stripping failed on them
+- What a `matchers` module imports with `import()`, in a hook say, is the same module a test file imports, like Vitest's setup files, when Node can load it. Before, a bundled test got its own copy
+- A TypeScript file of the project Node loads, like one a `matchers` module imports, can have an `enum` or a `namespace`, it's compiled with esbuild when Node's type stripping can't. An import, or a `require()`, without an extension, or with `.js` for a `.ts` file, finds it from one
 
 ## 0.11.2 / 0.12.2 - 2026-11-26
 

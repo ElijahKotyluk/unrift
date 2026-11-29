@@ -653,19 +653,32 @@ for (let i = 0; i < 2; i++) {
       join(dir, "unrift.config.ts"),
       `export default { testDir: "test", matchers: ["./setup.ts"] };\n`,
     );
-    // An enum, and an import without an extension, like a TypeScript project
+    // An enum, imports without an extension and with .js for .ts, like a
+    // TypeScript project
     writeFileSync(join(dir, "kind.ts"), `export enum Kind { A = "a" }\n`);
+    writeFileSync(join(dir, "label.ts"), `export const label = "l";\n`);
     writeFileSync(
       join(dir, "state.ts"),
-      `import { Kind } from "./kind";\nexport const state = { n: 0, kind: Kind.A };\n`,
+      `import { Kind } from "./kind";\nimport { label } from "./label.js";\nexport const state = { n: 0, kind: Kind.A, label };\n`,
+    );
+    // Only the bundle resolves a tsconfig path: an import() of it, never
+    // run, isn't shared, the test bundles it like before
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      `{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./*"] } } }\n`,
+    );
+    writeFileSync(join(dir, "user.ts"), `export const user = "u";\n`);
+    writeFileSync(
+      join(dir, "fixtures.ts"),
+      `import { user } from "@/user";\nexport const fixture = user;\n`,
     );
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nexport const load = () => import("./fixtures.ts");\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n});\n`,
     );
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nit("a", () => expect([state.n, state.kind]).toEqual([1, "a"]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nit("a", () => expect([state.n, state.kind, state.label, fixture]).toEqual([1, "a", "l", "u"]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {

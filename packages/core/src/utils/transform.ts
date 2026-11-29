@@ -1,4 +1,4 @@
-import { build, type Plugin } from "esbuild";
+import { build, type Metafile, type Plugin } from "esbuild";
 import { threadId } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import {
@@ -13,7 +13,15 @@ import {
   renameSync,
 } from "node:fs";
 import os from "node:os";
-import { join, basename, extname, resolve, dirname, sep } from "node:path";
+import {
+  join,
+  basename,
+  extname,
+  isAbsolute,
+  resolve,
+  dirname,
+  sep,
+} from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
 import {
@@ -350,9 +358,10 @@ export function isSharedCode(path: string): boolean {
 
 /**
  * The project files Node loads when it imports this module: itself and what
- * it imports, an `import()` too, packages and unrift left out. One Node
- * loads, a test gets it too, like Vitest's setup files. Empty if it doesn't
- * build, importing it says why.
+ * it imports, packages and unrift left out. One Node loads, a test gets it
+ * too, like Vitest's setup files. What an `import()` reaches too, when Node
+ * can load all of it: it may need the bundle, a tsconfig path or .tsx say,
+ * and may never run. Empty if it doesn't build, importing it says why.
  */
 export async function importGraph(file: string): Promise<string[]> {
   const projectRoot = findProjectRoot(dirname(file));
@@ -377,24 +386,41 @@ export async function importGraph(file: string): Promise<string[]> {
     const start = Object.keys(inputs).find(
       (input) => safeRealpath(resolve(projectRoot, input)) === real,
     );
-    const seen = new Set<string>();
-    const visit = (input: string) => {
-      if (seen.has(input) || !inputs[input]) return;
-      seen.add(input);
+    const reach = (from: string, seen: Set<string>, lazy: string[]) => {
+      if (seen.has(from) || !inputs[from]) return;
+      seen.add(from);
 
-      for (const edge of inputs[input].imports) {
-        if (
-          !edge.external &&
-          (edge.kind === "import-statement" ||
-            edge.kind === "require-call" ||
-            edge.kind === "dynamic-import")
+      for (const edge of inputs[from].imports) {
+        if (edge.external) continue;
+        if (edge.kind === "dynamic-import") lazy.push(edge.path);
+        else if (
+          edge.kind === "import-statement" ||
+          edge.kind === "require-call"
         ) {
-          visit(edge.path);
+          reach(edge.path, seen, lazy);
         }
       }
     };
+    const seen = new Set<string>();
+    const lazy: string[] = [];
 
-    if (start) visit(start);
+    if (start) reach(start, seen, lazy);
+
+    // An import() target with what it imports, if Node loads all of it
+    while (lazy.length > 0) {
+      const target = lazy.shift()!;
+      const more = new Set<string>();
+      const later: string[] = [];
+
+      reach(target, more, later);
+
+      const fresh = [...more].filter((input) => !seen.has(input));
+
+      if (fresh.every((input) => nodeLoads(input, inputs, projectRoot))) {
+        for (const input of fresh) seen.add(input);
+        lazy.push(...later);
+      }
+    }
 
     return [...seen]
       .map((input) => resolve(projectRoot, input))
@@ -402,6 +428,55 @@ export async function importGraph(file: string): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * Whether Node loads this file of the import graph the way the bundle
+ * would: its kind of file, what it imports, and no `__dirname` or `require`
+ * in an ES module, which only the bundle gives it.
+ */
+function nodeLoads(
+  input: string,
+  inputs: Metafile["inputs"],
+  projectRoot: string,
+): boolean {
+  const path = resolve(projectRoot, input);
+
+  if (!CODE.test(path)) return false;
+
+  const ts = /\.[cm]?ts$/.test(path);
+
+  for (const edge of inputs[input].imports) {
+    if (edge.external) continue;
+
+    const spec = edge.original ?? edge.path;
+
+    // A tsconfig path, say
+    if (!spec.startsWith(".") && !isAbsolute(spec)) return false;
+    // From a JavaScript file Node needs the full name
+    if (
+      !ts &&
+      resolve(dirname(path), spec) !== resolve(projectRoot, edge.path)
+    ) {
+      return false;
+    }
+  }
+
+  if (/\.c[jt]s$/.test(path)) return true;
+
+  let text: string;
+
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return false;
+  }
+
+  const esm = /^\s*(import|export)\b/m.test(text);
+
+  return (
+    !esm || !/\b(__dirname|__filename)\b|(^|[^.\w])require\s*\(/.test(text)
+  );
 }
 
 const SHARED_CJS = "unrift-shared-cjs";
