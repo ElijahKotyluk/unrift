@@ -8,14 +8,14 @@
  * mocks.
  */
 
-import { buildSync, transformSync } from "esbuild";
+import { buildSync } from "esbuild";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import type { LoadHookSync, ResolveHookSync } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compileFunction } from "node:vm";
 
+import { moduleFormat } from "../utils/moduleFormat.js";
 import { tsSpecifiers } from "../utils/tsSpecifiers.js";
 import { MOCKS_GLOBAL_KEY, MOCK_URL_PREFIX, registrations } from "./module.js";
 
@@ -321,64 +321,8 @@ function tsFormat(url: string): "module" | "commonjs" | null {
     return null;
   }
 
-  if (bare.endsWith(".mts")) return "module";
-  if (bare.endsWith(".cts")) return "commonjs";
-
-  const path = fileURLToPath(bare);
-
-  for (let dir = dirname(path); ; dir = dirname(dir)) {
-    try {
-      const type = JSON.parse(
-        readFileSync(join(dir, "package.json"), "utf8"),
-      ).type;
-
-      if (type === "module") return "module";
-      if (type === "commonjs") return "commonjs";
-      break;
-    } catch {
-      if (dirname(dir) === dir) break;
-    }
-  }
-
-  // No type: like Node, CommonJS unless it only parses as an ES module, with
-  // import, export, import.meta or a top-level await
-  let source: string;
-
-  try {
-    source = readFileSync(path, "utf8");
-  } catch {
-    return null;
-  }
-
-  const key = createHash("sha256").update(`${path}\0${source}`).digest("hex");
-  let format = formats.get(key);
-
-  if (!format) {
-    try {
-      // For the Node it runs on: what V8 can't parse yet, decorators say,
-      // is lowered, only module syntax is left to tell
-      const js = transformSync(source, { loader: "ts", target: "node22" }).code;
-
-      compileFunction(js, [
-        "exports",
-        "require",
-        "module",
-        "__filename",
-        "__dirname",
-      ]);
-      format = "commonjs";
-    } catch {
-      format = "module";
-    }
-
-    formats.set(key, format);
-  }
-
-  return format;
+  return moduleFormat(fileURLToPath(bare));
 }
-
-// By path and source
-const formats = new Map<string, "module" | "commonjs">();
 
 export const load: LoadHookSync = (url, context, nextLoad) => {
   if (!url.startsWith(MOCK_URL_PREFIX)) {

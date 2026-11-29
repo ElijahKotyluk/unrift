@@ -350,7 +350,7 @@ export async function startRun(
       await Promise.all(
         matchers.flatMap((m) =>
           m.file && !m.file.includes(`${sep}node_modules${sep}`)
-            ? [importGraph(m.file)]
+            ? [importGraph(m.file, matcherFiles)]
             : [],
         ),
       )

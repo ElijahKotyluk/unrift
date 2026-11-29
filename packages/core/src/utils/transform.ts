@@ -24,6 +24,7 @@ import {
 } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
+import { moduleFormat } from "./moduleFormat.js";
 import { tsSpecifiers } from "./tsSpecifiers.js";
 import {
   moduleMockCalls,
@@ -364,7 +365,10 @@ export function isSharedCode(path: string): boolean {
  * can load all of it: it may need the bundle, a tsconfig path or .tsx say,
  * and may never run. Empty if it doesn't build, importing it says why.
  */
-export async function importGraph(file: string): Promise<string[]> {
+export async function importGraph(
+  file: string,
+  matchers: string[] = [],
+): Promise<string[]> {
   const projectRoot = findProjectRoot(dirname(file));
 
   try {
@@ -410,6 +414,9 @@ export async function importGraph(file: string): Promise<string[]> {
     // An import() target with what it imports, if Node loads all of it.
     // Each once, a cycle through an import() comes back to one.
     const tried = new Set<string>();
+    // One that imports a matchers module back would keep the first test
+    // file's copy of it, bundled it gets each file's
+    const own = new Set([file, ...matchers].map((f) => safeRealpath(f)));
 
     while (lazy.length > 0) {
       const target = lazy.shift()!;
@@ -423,7 +430,12 @@ export async function importGraph(file: string): Promise<string[]> {
 
       const fresh = [...more].filter((input) => !seen.has(input));
 
-      if (fresh.every((input) => nodeLoads(input, inputs, projectRoot))) {
+      if (
+        ![...more].some((input) =>
+          own.has(safeRealpath(resolve(projectRoot, input))),
+        ) &&
+        fresh.every((input) => nodeLoads(input, inputs, projectRoot))
+      ) {
         for (const input of fresh) seen.add(input);
         lazy.push(...later);
       }
@@ -464,7 +476,8 @@ function nodeLoads(
     // one the loader tries what tsSpecifiers gives, not a package.json
     // main say.
     const target = resolve(projectRoot, edge.path);
-    const names = ts ? [spec, ...tsSpecifiers(spec)] : [spec];
+    const names =
+      ts && spec.startsWith(".") ? [spec, ...tsSpecifiers(spec)] : [spec];
 
     if (!names.some((name) => resolve(dirname(path), name) === target)) {
       return false;
@@ -481,25 +494,13 @@ function nodeLoads(
     return false;
   }
 
-  // An ES module, by its syntax or its package's type, has none of
+  // An ES module, told like Node and the loader tell it, has none of
   // CommonJS: the bundle gives it those, Node doesn't
-  const esm =
-    /^\s*(import|export)\b/m.test(text) || packageType(path) === "module";
+  const esm = moduleFormat(path) === "module";
   const commonJs =
     /\b(__dirname|__filename)\b|(^|[^.\w])require\s*\(|\bmodule\.exports\b|(^|[^.\w])exports\./m;
 
   return !esm || !commonJs.test(text);
-}
-
-/** The `type` of the package a file is in. */
-function packageType(path: string): string | undefined {
-  for (let dir = dirname(path); ; dir = dirname(dir)) {
-    try {
-      return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).type;
-    } catch {
-      if (dirname(dir) === dir) return undefined;
-    }
-  }
 }
 
 const SHARED_CJS = "unrift-shared-cjs";
