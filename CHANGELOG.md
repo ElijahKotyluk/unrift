@@ -4,6 +4,8 @@ Versions are `@unrift/core` / `unrift`.
 
 ## Unreleased
 
+- With workers, output written while a file runs is that file's, like Vitest with `isolate: false`. Before, it went to the file whose code started the work, so a pooled connection an earlier file opened printed with that file and a note that it was late
+
 ## 0.11.2 / 0.12.2 - 2026-11-26
 
 - Types work with `moduleResolution` `node16` and `nodenext`. The `.d.ts` files imported each other without `.js`, so TypeScript errored or, with `skipLibCheck`, found no types

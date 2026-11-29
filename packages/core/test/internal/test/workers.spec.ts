@@ -422,12 +422,14 @@ for (let i = 0; i < 2; i++) {
     ]);
   });
 
-  it("keeps a timer's output with its file once the worker runs another", () => {
+  it("gives output to the file running when it's written, a note when none is", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/timer");
-    // a finishes first and its worker takes c, a's timer logs while c runs
+    // a finishes first and its worker takes c, a's timer logs while c runs,
+    // like a pooled connection a used, now used by c. b's timer logs once
+    // every file is done.
     const specs = {
       a: `it("a", () => { setTimeout(() => console.log("log: a timer"), 200); });`,
-      b: `it("b", async () => { await wait(1000); console.log("log: b"); });`,
+      b: `it("b", async () => { setTimeout(() => console.log("log: b late"), 1300); await wait(1000); console.log("log: b"); });`,
       c: `it("c", async () => { await wait(500); console.log("log: c"); });`,
     };
 
@@ -462,15 +464,14 @@ for (let i = 0; i < 2; i++) {
       },
     );
 
-    // a was printed already, so it goes out right away, not with c
+    // a's timer is c's output, b's late one goes out right away
     expect(
       stdout.split("\n").filter((line) => line.startsWith("log:")),
-    ).toEqual(["log: a timer", "log: b", "log: c"]);
-    // With a note that it's a's, not c's
+    ).toEqual(["log: b", "log: a timer", "log: c", "log: b late"]);
     expect(
       stderr.split("\n").filter((line) => line.startsWith("Output from")),
     ).toEqual([
-      "Output from test/a.spec.ts after its tests were done. Did a test leave a timer running?",
+      "Output from test/b.spec.ts after its tests were done. Did a test leave a timer running?",
     ]);
   });
 

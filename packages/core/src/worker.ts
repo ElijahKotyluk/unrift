@@ -54,19 +54,22 @@ const run = await startRun(options, state);
 
 // What a file writes goes to the main thread as it's written, which prints
 // it in file order. Sent right away, it isn't lost if the test exits the
-// worker. A write from a timer a file left belongs to that file, even once
-// the worker runs another: its async context says which. A write with none
-// goes to the file that ran last. Writes before the first file go out as
-// they happen.
+// worker. While a file runs, every write is its own, like Vitest with
+// isolate off: a package keeps what an earlier file made, like a pooled
+// connection, and its callbacks run for the file using it now. Between
+// files, a write goes to the file whose code made it, by async context, or
+// the one that ran last, and prints with a note. Writes before the first
+// file go out as they happen.
 const file = new AsyncLocalStorage<number>();
 let current: number | null = null;
+let running: number | null = null;
 
 for (const stream of ["stdout", "stderr"] as const) {
   const target = process[stream];
   const write = target.write.bind(target) as (...args: unknown[]) => boolean;
 
   target.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
-    const index = file.getStore() ?? current;
+    const index = running ?? file.getStore() ?? current;
 
     if (index === null) return write(chunk, ...rest);
 
@@ -100,11 +103,14 @@ port.on("message", (message: ToWorker) => {
         // run.ts), the port would keep the thread waiting forever
         port.unref();
         current = message.index;
+        running = message.index;
         post({ type: "started", index: message.index });
 
-        const result = await file.run(message.index, () =>
-          run.runFile(message.file),
-        );
+        const result = await file
+          .run(message.index, () => run.runFile(message.file))
+          .finally(() => {
+            running = null;
+          });
         // Its snapshots go with it, a crash later can't lose them
         const part = run.take();
 
