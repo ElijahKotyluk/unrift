@@ -827,6 +827,36 @@ function modifiedSince(path: string, time: number): boolean {
   }
 }
 
+/**
+ * A file under `dir` changed at `time` or later, in the folders watchRecursive
+ * watches.
+ */
+function changedUnder(dir: string, time: number): string | null {
+  let entries;
+
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+
+  for (const entry of entries) {
+    const path = join(dir, entry.name);
+
+    if (entry.isDirectory()) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+
+      const found = changedUnder(path, time);
+
+      if (found) return found;
+    } else if (entry.isFile() && modifiedSince(path, time)) {
+      return path;
+    }
+  }
+
+  return null;
+}
+
 // When a watched folder was first seen to have each path, for a file a test
 // makes and removes. Kept past the event, its delete can be reported late.
 const appeared = new Map<string, number>();
@@ -852,12 +882,15 @@ function watchRecursive(
   let timer: ReturnType<typeof setTimeout> | null = null;
   // Every path changed within the debounce, one may be a run's own write
   let changed = new Map<string, string>();
-  // What each watched folder has, to tell a new file from one that was there
-  const listing = new Map<string, Set<string>>();
+  // What each watched folder has, to tell a new file from one that was there,
+  // and its mtime then
+  const listing = new Map<string, { names: Set<string>; mtime: number }>();
 
   const list = (d: string) => {
     try {
-      listing.set(d, new Set(readdirSync(d)));
+      const mtime = statSync(d).mtimeMs;
+
+      listing.set(d, { names: new Set(readdirSync(d)), mtime });
     } catch {
       listing.delete(d);
     }
@@ -935,13 +968,17 @@ function watchRecursive(
 
         // Not there before: made since, by a test say. Its name may be gone
         // already, the files made with it may not have had their event yet.
-        if (before) {
-          const names = new Set(listing.get(d));
+        // Then the folder changed since the last look, unlike a delete
+        // reported twice.
+        const after = listing.get(d);
+
+        if (before && after) {
+          const names = new Set(after.names);
           const now = Date.now();
 
-          if (filename) names.add(filename);
+          if (filename && after.mtime !== before.mtime) names.add(filename);
           for (const name of names) {
-            if (!before.has(name)) appeared.set(join(d, name), now);
+            if (!before.names.has(name)) appeared.set(join(d, name), now);
           }
         }
 
@@ -1227,6 +1264,10 @@ function logWatching(testDir: string) {
 }
 
 export async function watchTestsCLI(options: RunnerOptions = {}) {
+  // The watchers start after the first run, a change made during it has a
+  // later time than this
+  const firstStart = Date.now();
+
   // Run once immediately
   startBundleRun();
   await runTestsCLI(options);
@@ -1237,8 +1278,10 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // Set while a run starts: the rest of the changes that started it, the
   // run already sees them
   let starting = false;
-  // What was there from before watching isn't new
-  let runStart = Date.now();
+  // When the last run started, what was there before it isn't new
+  let runStart = firstStart;
+  // Each file the last run used and its mtime, once it was done
+  let seen = new Map<string, number>();
   // Paths changed during a run. A worker writes its snapshots mid-run, which
   // ones the run wrote itself is only known once it's done.
   const changedDuring = new Map<string, { filename: string; early: boolean }>();
@@ -1291,6 +1334,81 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // temp file. One that was there before is a delete.
   const madeAndRemoved = (path: string, used: string[]) =>
     !existsSync(path) && appearedSince(path, runStart) && !wasUsed(path, used);
+  // Like Jest: an event for a file as the last run saw it is stale, a
+  // late one or a second one for one save. Older than the run and the same
+  // mtime it had after it. Moved in, it keeps its time but is new. An event
+  // can name the folder for a save in it, which leaves the folder's mtime:
+  // a folder is stale when nothing in it changed either.
+  const unchanged = (path: string) => {
+    let st;
+
+    try {
+      st = statSync(path);
+    } catch {
+      return false;
+    }
+
+    const mtime = st.mtimeMs;
+
+    if (mtime >= runStart || appearedSince(path, runStart)) return false;
+
+    if (st.isDirectory()) {
+      try {
+        return readdirSync(path).every(
+          (name) => !modifiedSince(join(path, name), runStart),
+        );
+      } catch {
+        return false;
+      }
+    }
+
+    const before = seen.get(resolve(path));
+
+    return before === undefined || before === mtime;
+  };
+  const remember = () => {
+    seen = new Map();
+
+    for (const path of usedFiles()) {
+      try {
+        seen.set(path, statSync(path).mtimeMs);
+      } catch {
+        // Gone, a change once it's back
+      }
+    }
+  };
+  // A file is watched once a run used it, a save while it ran, before the
+  // watcher started, sends no event. Neither does one while the OS starts
+  // a new watcher. Looked at again once they're up, the stale check above
+  // drops what a run already saw.
+  const recheck = () => {
+    if (running) return;
+
+    for (const path of seen.keys()) {
+      if (!existsSync(path) || modifiedSince(path, runStart)) {
+        void rerun(path);
+        return;
+      }
+    }
+
+    for (const file of discoverTestFiles(testDir)) {
+      if (!lastTestFiles.has(resolve(file))) {
+        void rerun(file);
+        return;
+      }
+    }
+
+    // A build that failed doesn't say what it uses, its whole folder is
+    // watched
+    if (stopFallback) {
+      const changed = changedUnder(configDir, runStart);
+
+      if (changed) void rerun(changed);
+    }
+  };
+  const recheckSoon = () => {
+    for (const ms of [100, 1000]) setTimeout(recheck, ms).unref();
+  };
 
   const rerun = async (filename: string, path = filename) => {
     if (running) {
@@ -1304,6 +1422,8 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     // Seen during the last run, written by it, or a file a test made and
     // removed
     if (isOwnWrite(path) || madeAndRemoved(path, usedFiles())) return;
+    // Reported late, or reported again
+    if (unchanged(path)) return;
 
     running = true;
     runStart = Date.now();
@@ -1351,6 +1471,7 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       process.exitCode = 1;
     } finally {
       watchImports();
+      remember();
       holdOpen(true);
       running = false;
     }
@@ -1372,22 +1493,27 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
     changedDuring.clear();
 
-    if (next) void rerun(next[1].filename, next[0]);
-    else if (moved) logWatching(testDir);
+    if (next) return void rerun(next[1].filename, next[0]);
+
+    if (moved) logWatching(testDir);
     else {
       console.log(
         ` ${colors.dim("↺")} ${colors.dim("Watching for changes…  Ctrl+C to quit")}\n`,
       );
     }
+
+    recheckSoon();
   };
 
   let stop = watchRecursive(testDir, rerun);
 
   watchImports();
+  remember();
 
   // Once it is: a pipe to stdout is written synchronously on Linux, a test
   // or script reading it could save a file before the watchers are set up
   logWatching(testDir);
+  recheckSoon();
 
   // Keep process alive and clean up on exit
   process.on("SIGINT", () => {

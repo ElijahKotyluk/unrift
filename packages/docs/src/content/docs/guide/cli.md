@@ -78,7 +78,9 @@ Tests that don't match show up as skipped so the totals stay the same, and a mat
 
 `--watch` reruns when anything in the test dir changes, or a file a TypeScript test or config imports, like your source files. A new import is watched from the run that first loads it.
 
-Files imported only by `.js` test files or a `.js` config aren't watched, Node loads those without bundling. A rerun still loads them again, so it runs what's on disk. A `matchers` module is watched.
+A save while a run goes, or before the watchers are up, still reruns once they are. An event for a file that didn't change since the last run started, like one the OS reports late or twice, or a permissions change, doesn't, like Jest.
+
+Files Node loads for a `.js` test or config, without bundling, are watched from the run that loads them too, and a rerun loads them again. A `matchers` module is watched.
 
 ## Workers
 

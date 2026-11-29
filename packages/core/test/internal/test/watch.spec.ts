@@ -1,6 +1,7 @@
 import { describe, it, expect } from "@unrift/core";
 import { spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -410,6 +411,51 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
       w.kill();
     }
   }, 15000);
+
+  it("doesn't rerun for an event that changed nothing", async () => {
+    const ws = workspace("stale", {
+      "src/value.ts": `export const value = 1;\n`,
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nimport { value } from "../src/value";\nit("a", () => void value);\n`,
+    });
+    const value = join(ws.dir, "src/value.ts");
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      // A change event, but not to what the file holds or its mtime
+      chmodSync(value, 0o600);
+      await sleep(1500);
+      expect(w.reruns()).toBe(0);
+
+      writeFileSync(value, `export const value = 2;\n`);
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("reruns for a save made before the watchers were up", async () => {
+    const ws = workspace("before-watch", {
+      "src/value.ts": `export const value = 1;\n`,
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      // The first run waits, it's before the watchers are set up
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nimport { writeFileSync } from "node:fs";\nimport { value } from "../src/value";\nit("a", async () => {\n  writeFileSync(process.env.STARTED!, "");\n  await new Promise((r) => setTimeout(r, 1000));\n  void value;\n});\n`,
+    });
+    const started = join(ws.dir, "started");
+    const w = watchWith({ STARTED: started }, ws.dir);
+
+    try {
+      expect(await w.waitFor(() => existsSync(started))).toBe(true);
+      ws.write("src/value.ts", `export const value = 2;\n`);
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
 
   it("says it's watching once the watchers are set up", async () => {
     const ws = workspace("ready", {
