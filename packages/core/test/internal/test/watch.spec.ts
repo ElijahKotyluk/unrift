@@ -640,6 +640,46 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("reruns for a dot file in the test dir", async () => {
+    const ws = workspace("dotfile", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/.env.test": "A=1\n",
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+    });
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      writeFileSync(join(ws.dir, "test/.env.test"), "A=22\n");
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("reruns for a fix saved during the first run of a build that fails", async () => {
+    const ws = workspace("fix-first", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      // Its import isn't there yet
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nimport { v } from "../src/helper";\nit("a", () => void v);\n`,
+      // Keeps the first run going
+      "test/b.spec.ts": `import { it } from "@unrift/core";\nimport { writeFileSync } from "node:fs";\nit("b", async () => {\n  writeFileSync(process.env.STARTED!, "");\n  await new Promise((r) => setTimeout(r, 1000));\n});\n`,
+    });
+    const started = join(ws.dir, "started");
+    const w = watchWith({ STARTED: started }, ws.dir);
+
+    try {
+      expect(await w.waitFor(() => existsSync(started))).toBe(true);
+      ws.write("src/helper.ts", `export const v = 1;\n`);
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a save made before the watchers were up", async () => {
     const ws = workspace("before-watch", {
       "src/value.ts": `export const value = 1;\n`,

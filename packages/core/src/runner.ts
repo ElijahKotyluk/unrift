@@ -1315,14 +1315,18 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       }
 
       for (const entry of entries) {
-        if (entry.name.startsWith(".") || entry.name === "node_modules") {
+        const path = join(d, entry.name);
+
+        // Like the watcher: not a dot folder, a dot file like .env is fine
+        if (entry.isDirectory()) {
+          if (!entry.name.startsWith(".") && entry.name !== "node_modules") {
+            walk(path);
+          }
+
           continue;
         }
 
-        const path = join(d, entry.name);
-
-        if (entry.isDirectory()) walk(path);
-        else add(path);
+        add(path);
       }
     };
 
@@ -1391,9 +1395,15 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
     try {
       for (const name of readdirSync(full)) {
-        if (name.startsWith(".") || name === "node_modules") continue;
-
         const child = join(full, name);
+
+        // Not a dot folder or node_modules, like the watcher
+        if (
+          (name.startsWith(".") || name === "node_modules") &&
+          isDirectory(child)
+        ) {
+          continue;
+        }
 
         // A folder in it already known has its own watcher. A new one, moved
         // in say, reported only by its name: what's in it is new.
@@ -1435,9 +1445,15 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     // What the last run used and the test dir, not what an earlier run used
     const used = new Set(usedFiles().map((f) => resolve(f)));
     const candidates = [
-      ...[...known.keys()].filter(
-        (path) => used.has(path) || isSubpath(path, testDir),
-      ),
+      ...[...known]
+        .filter(
+          ([path, stamp]) =>
+            used.has(path) ||
+            isSubpath(path, testDir) ||
+            // Saved during the first run: a fix to a build that failed, say
+            stamp === "changed",
+        )
+        .map(([path]) => path),
       ...[...used].filter(since),
       ...discoverTestFiles(testDir).filter(since),
       // A build that failed doesn't say what it uses, its whole folder is
