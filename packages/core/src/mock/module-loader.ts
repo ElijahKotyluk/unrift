@@ -10,12 +10,13 @@
 
 import { buildSync, transformSync } from "esbuild";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import type { LoadHookSync, ResolveHookSync } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
 
+import { tsSpecifiers } from "../utils/tsSpecifiers.js";
 import { MOCKS_GLOBAL_KEY, MOCK_URL_PREFIX, registrations } from "./module.js";
 
 /**
@@ -175,14 +176,6 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
 };
 
 const TS = /\.[cm]?ts$/;
-// What a TypeScript project imports a file by: .js for .ts, or no extension
-const SWAP: Record<string, string> = {
-  ".js": ".ts",
-  ".mjs": ".mts",
-  ".cjs": ".cts",
-};
-const TRY = [".ts", ".mts", ".cts", ".js", "/index.ts", "/index.js"];
-
 /**
  * Node only finds a file by its full name. A TypeScript file of the project
  * that imports `./x` or `./x.js` for `x.ts` loads, like it does bundled.
@@ -205,12 +198,7 @@ function resolveLikeTypeScript(
       throw err;
     }
 
-    const ext = /\.[cm]?js$/.exec(specifier)?.[0];
-    const tries = ext
-      ? [specifier.slice(0, -ext.length) + SWAP[ext]]
-      : TRY.map((t) => specifier + t);
-
-    for (const attempt of tries) {
+    for (const attempt of tsSpecifiers(specifier)) {
       try {
         return nextResolve(attempt, context);
       } catch {
@@ -256,8 +244,12 @@ function compile(
   format: "module" | "commonjs",
 ): string {
   const path = fileURLToPath(url.replace(/[?#].*$/, ""));
+  const tsconfig = tsconfigFor(path);
+  // An edited tsconfig compiles it again
   const key = createHash("sha256")
-    .update(`${path}\0${format}\0${source}`)
+    .update(
+      `${path}\0${format}\0${tsconfig ? statSync(tsconfig).mtimeMs : ""}\0${source}`,
+    )
     .digest("hex");
   let code = compiled.get(key);
 
@@ -281,7 +273,7 @@ function compile(
         target: "node22",
         sourcemap: "inline",
         sourcesContent: true,
-        tsconfig: tsconfigFor(path),
+        tsconfig,
         logLevel: "silent",
       });
     } catch (err) {
@@ -350,25 +342,43 @@ function tsFormat(url: string): "module" | "commonjs" | null {
 
   // No type: like Node, CommonJS unless it only parses as an ES module, with
   // import, export, import.meta or a top-level await
+  let source: string;
+
   try {
-    const js = transformSync(readFileSync(path, "utf8"), {
-      loader: "ts",
-      target: "esnext",
-    }).code;
-
-    compileFunction(js, [
-      "exports",
-      "require",
-      "module",
-      "__filename",
-      "__dirname",
-    ]);
-
-    return "commonjs";
+    source = readFileSync(path, "utf8");
   } catch {
-    return "module";
+    return null;
   }
+
+  const key = createHash("sha256").update(`${path}\0${source}`).digest("hex");
+  let format = formats.get(key);
+
+  if (!format) {
+    try {
+      // For the Node it runs on: what V8 can't parse yet, decorators say,
+      // is lowered, only module syntax is left to tell
+      const js = transformSync(source, { loader: "ts", target: "node22" }).code;
+
+      compileFunction(js, [
+        "exports",
+        "require",
+        "module",
+        "__filename",
+        "__dirname",
+      ]);
+      format = "commonjs";
+    } catch {
+      format = "module";
+    }
+
+    formats.set(key, format);
+  }
+
+  return format;
 }
+
+// By path and source
+const formats = new Map<string, "module" | "commonjs">();
 
 export const load: LoadHookSync = (url, context, nextLoad) => {
   if (!url.startsWith(MOCK_URL_PREFIX)) {

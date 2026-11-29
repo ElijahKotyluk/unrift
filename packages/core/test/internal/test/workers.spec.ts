@@ -689,6 +689,20 @@ for (let i = 0; i < 2; i++) {
       join(dir, "lib/tla.ts"),
       `const x: number = await Promise.resolve(1);\n(globalThis as { tla?: number }).tla = x;\n`,
     );
+    // CommonJS with a decorator, which V8 can't parse yet
+    writeFileSync(
+      join(dir, "lib/deco.ts"),
+      `const tag = (c: unknown) => c;\n@tag class A {}\nvoid A;\nmodule.exports = { deco: 1 };\n`,
+    );
+    // A folder by its package.json main, only the bundle finds that: an
+    // import() of it, never run, isn't shared
+    mkdirSync(join(dir, "pkgdir"));
+    writeFileSync(join(dir, "pkgdir/package.json"), `{ "main": "./main.ts" }\n`);
+    writeFileSync(join(dir, "pkgdir/main.ts"), `export const v = "m";\n`);
+    writeFileSync(
+      join(dir, "helpers.ts"),
+      `import { v } from "./pkgdir";\nexport const h = v;\n`,
+    );
     // A cycle through an import()
     writeFileSync(
       join(dir, "cycle-a.ts"),
@@ -700,11 +714,11 @@ for (let i = 0; i < 2; i++) {
     );
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [cjs.n, (globalThis as { tla?: number }).tla, a];\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [cjs.n, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
     );
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nit("a", () => expect([state.n, state.kind, state.label, fixture]).toEqual([1, "a", "l", "u"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, 1]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nit("a", () => expect([state.n, state.kind, state.label, fixture, h]).toEqual([1, "a", "l", "u", "m"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, 1, 1]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {

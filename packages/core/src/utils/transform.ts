@@ -24,6 +24,7 @@ import {
 } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
+import { tsSpecifiers } from "./tsSpecifiers.js";
 import {
   moduleMockCalls,
   moduleMockPlugin,
@@ -459,11 +460,13 @@ function nodeLoads(
 
     // A tsconfig path, say
     if (!spec.startsWith(".") && !isAbsolute(spec)) return false;
-    // From a JavaScript file Node needs the full name
-    if (
-      !ts &&
-      resolve(dirname(path), spec) !== resolve(projectRoot, edge.path)
-    ) {
+    // From a JavaScript file Node needs the full name. From a TypeScript
+    // one the loader tries what tsSpecifiers gives, not a package.json
+    // main say.
+    const target = resolve(projectRoot, edge.path);
+    const names = ts ? [spec, ...tsSpecifiers(spec)] : [spec];
+
+    if (!names.some((name) => resolve(dirname(path), name) === target)) {
       return false;
     }
   }
