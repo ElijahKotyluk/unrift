@@ -538,6 +538,55 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("reruns for a fixtures folder moved out", async () => {
+    const ws = workspace("fixtures-folder", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/fixtures/data.txt": "1\n",
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+    });
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      // Linux reports only the folder, not what's in it (macOS reports
+      // the file too)
+      renameSync(join(ws.dir, "test/fixtures"), join(ws.dir, "fixtures"));
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("keeps one recheck going, a run that starts another doesn't add one", async () => {
+    // A test that rewrites a file the dir had reruns each time, like it does
+    // without a recheck. They mustn't pile up.
+    const ws = workspace("recheck-pile", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/out.json": "{}",
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nimport { writeFileSync } from "node:fs";\nit("a", () => writeFileSync(${JSON.stringify("OUT")}, String(Math.random())));\n`,
+    });
+
+    ws.write(
+      "test/a.spec.ts",
+      `import { it } from "@unrift/core";\nimport { writeFileSync } from "node:fs";\nit("a", () => writeFileSync(${JSON.stringify(join(ws.dir, "test/out.json"))}, String(Math.random())));\n`,
+    );
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      await sleep(3000);
+      // A run takes a few tens of ms, piled up they'd be in the thousands
+      expect(w.reruns()).toBeLessThan(60);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a save made before the watchers were up", async () => {
     const ws = workspace("before-watch", {
       "src/value.ts": `export const value = 1;\n`,

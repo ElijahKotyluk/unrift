@@ -1342,6 +1342,8 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       full.endsWith(".snap") ||
       basename(full) === "__snapshots__" ||
       wasUsed(full, usedFiles()) ||
+      // A folder with a known file in it, moved or deleted say
+      [...known.keys()].some((path) => path.startsWith(full + sep)) ||
       // There when the run started, or there now: one a test made and
       // removed isn't
       (stopFallback !== null && isSubpath(full, configDir) && existsSync(full))
@@ -1424,8 +1426,12 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
     if (found) void rerun(found);
   };
+  // One set at a time: each run's would add up, and a run that starts
+  // another would double them
+  let rechecks: ReturnType<typeof setTimeout>[] = [];
   const recheckSoon = () => {
-    for (const ms of [100, 1000]) setTimeout(recheck, ms).unref();
+    for (const timer of rechecks) clearTimeout(timer);
+    rechecks = [100, 1000].map((ms) => setTimeout(recheck, ms).unref());
   };
 
   const rerun = async (filename: string, path = filename, again = true) => {
@@ -1446,6 +1452,7 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
     running = true;
     runStart = Date.now();
+    for (const timer of rechecks) clearTimeout(timer);
     snapshot([path]);
     holdOpen(false);
 
