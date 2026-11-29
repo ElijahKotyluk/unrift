@@ -350,8 +350,8 @@ export function isSharedCode(path: string): boolean {
 
 /**
  * The project files Node loads when it imports this module: itself and what
- * it imports, statically, packages and unrift left out. An `import()` may
- * never run, and what it reaches may need bundling. Empty if it doesn't
+ * it imports, an `import()` too, packages and unrift left out. One Node
+ * loads, a test gets it too, like Vitest's setup files. Empty if it doesn't
  * build, importing it says why.
  */
 export async function importGraph(file: string): Promise<string[]> {
@@ -385,7 +385,9 @@ export async function importGraph(file: string): Promise<string[]> {
       for (const edge of inputs[input].imports) {
         if (
           !edge.external &&
-          (edge.kind === "import-statement" || edge.kind === "require-call")
+          (edge.kind === "import-statement" ||
+            edge.kind === "require-call" ||
+            edge.kind === "dynamic-import")
         ) {
           visit(edge.path);
         }

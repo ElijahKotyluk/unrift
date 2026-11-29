@@ -4,6 +4,9 @@ Versions are `@unrift/core` / `unrift`.
 
 ## Unreleased
 
+- What a `matchers` module imports with `import()`, in a hook say, is the same module a test file imports, like Vitest's setup files. Before, a bundled test got its own copy
+- TypeScript files of the project that Node loads, like what a `matchers` module imports, are compiled with esbuild. An `enum` or a `namespace` works, and an import without an extension, or with `.js` for a `.ts` file, finds it. Before, Node's type stripping failed on them
+
 ## 0.11.2 / 0.12.2 - 2026-11-26
 
 - Types work with `moduleResolution` `node16` and `nodenext`. The `.d.ts` files imported each other without `.js`, so TypeScript errored or, with `skipLibCheck`, found no types

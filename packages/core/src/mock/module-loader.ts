@@ -8,7 +8,9 @@
  * mocks.
  */
 
+import { buildSync } from "esbuild";
 import type { LoadHookSync, ResolveHookSync } from "node:module";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MOCKS_GLOBAL_KEY, MOCK_URL_PREFIX, registrations } from "./module.js";
@@ -143,7 +145,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     };
   }
 
-  const resolved = nextResolve(specifier, context);
+  const resolved = resolveLikeTypeScript(specifier, context, nextResolve);
 
   if (!resolved.url.startsWith("file:")) return resolved;
 
@@ -169,6 +171,68 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   return resolved;
 };
 
+const TS = /\.[cm]?ts$/;
+// What a TypeScript project imports a file by: no extension, or .js for .ts
+const TRY = [".ts", ".mts", ".cts", ".tsx", ".js", "/index.ts", "/index.js"];
+
+/**
+ * Node only finds a file by its full name. A TypeScript file of the project
+ * that imports `./x` or `./x.js` for `x.ts` loads, like it does bundled.
+ */
+function resolveLikeTypeScript(
+  specifier: string,
+  context: Parameters<ResolveHookSync>[1],
+  nextResolve: Parameters<ResolveHookSync>[2],
+) {
+  try {
+    return nextResolve(specifier, context);
+  } catch (err) {
+    const parent = context.parentURL?.replace(/[?#].*$/, "") ?? "";
+
+    if (
+      !specifier.startsWith(".") ||
+      !TS.test(parent) ||
+      parent.includes("/node_modules/")
+    ) {
+      throw err;
+    }
+
+    const base = specifier.replace(/\.js$/, "");
+
+    for (const ext of TRY) {
+      try {
+        return nextResolve(base + ext, context);
+      } catch {
+        // The next one
+      }
+    }
+
+    throw err;
+  }
+}
+
+/**
+ * Compiles a TypeScript file of the project, Node's type stripping can't do
+ * an enum or a namespace. Bundled, esbuild does, so does Vitest.
+ */
+function compile(url: string, format: "module" | "commonjs"): string {
+  const path = fileURLToPath(url.replace(/[?#].*$/, ""));
+  const result = buildSync({
+    entryPoints: [path],
+    bundle: false,
+    write: false,
+    format: format === "module" ? "esm" : "cjs",
+    platform: "node",
+    target: "node22",
+    sourcemap: "inline",
+    sourcesContent: true,
+    absWorkingDir: dirname(path),
+    logLevel: "silent",
+  });
+
+  return result.outputFiles[0].text;
+}
+
 /** Generates the source for a `unrift-mock:` URL. */
 export const load: LoadHookSync = (url, context, nextLoad) => {
   if (!url.startsWith(MOCK_URL_PREFIX)) {
@@ -179,6 +243,18 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
       (loaded.format === "commonjs" || loaded.format === "commonjs-typescript")
     ) {
       commonJs.add(fileURLToPath(url.replace(/[?#].*$/, "")));
+    }
+
+    if (
+      url.startsWith("file:") &&
+      !url.includes("/node_modules/") &&
+      (loaded.format === "module-typescript" ||
+        loaded.format === "commonjs-typescript")
+    ) {
+      const format =
+        loaded.format === "module-typescript" ? "module" : "commonjs";
+
+      return { format, source: compile(url, format), shortCircuit: true };
     }
 
     return loaded;

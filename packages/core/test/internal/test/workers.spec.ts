@@ -644,6 +644,47 @@ for (let i = 0; i < 2; i++) {
     expect(run("test/code.spec.ts", "--workers", "2").status).toBe(0);
   });
 
+  it("shares what a matchers hook imports with import() with the test, TypeScript compiled", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/lazy");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(
+      join(dir, "unrift.config.ts"),
+      `export default { testDir: "test", matchers: ["./setup.ts"] };\n`,
+    );
+    // An enum, and an import without an extension, like a TypeScript project
+    writeFileSync(join(dir, "kind.ts"), `export enum Kind { A = "a" }\n`);
+    writeFileSync(
+      join(dir, "state.ts"),
+      `import { Kind } from "./kind";\nexport const state = { n: 0, kind: Kind.A };\n`,
+    );
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `import { beforeEach } from "@unrift/core";\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n});\n`,
+    );
+    writeFileSync(
+      join(dir, "test/a.spec.ts"),
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nit("a", () => expect([state.n, state.kind]).toEqual([1, "a"]));\n`,
+    );
+
+    for (const args of [[], ["--workers", "2"]]) {
+      const { status, stdout } = spawnSync(
+        process.execPath,
+        [
+          resolve(process.cwd(), "bin/unrift.mjs"),
+          "--config",
+          join(dir, "unrift.config.ts"),
+          "--json",
+          ...args,
+        ],
+        { encoding: "utf8", cwd: dir, env: { ...process.env, CI: "" } },
+      );
+
+      expect([status, JSON.parse(stdout).passed]).toEqual([0, 1]);
+    }
+  });
+
   it("gives each test file its own copy of the matchers module, the one it imports", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/per-file");
 
@@ -701,8 +742,8 @@ for (let i = 0; i < 2; i++) {
       `{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./*"] } } }\n`,
     );
     writeFileSync(join(dir, "other.mjs"), `export const value = 1;\n`);
-    // Left in a bundle: JSON needs an attribute the bundle can't keep, and
-    // what only an import() reaches may need bundling (Node can't load an enum)
+    // Left in a bundle: JSON needs an attribute the bundle can't keep. What
+    // only an import() reaches is shared, an enum compiles
     writeFileSync(join(dir, "data.json"), `{ "ok": true }\n`);
     writeFileSync(join(dir, "enums.ts"), `export enum Color { Red = "red" }\n`);
 
