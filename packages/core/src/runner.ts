@@ -1229,6 +1229,8 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // Like Jest's haste map: each file in the test dir and each one the last
   // run used, by mtime and size, as it was when the run started
   let known = new Map<string, string>();
+  // What the last run used that was still there when it was done
+  let usedAtEnd = new Set<string>();
   // Paths changed during a run, to name. A worker writes its snapshots
   // mid-run, which ones the run wrote itself is only known once it's done.
   const changedDuring = new Map<string, string>();
@@ -1292,10 +1294,13 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       const full = resolve(path);
       const stamp = stampOf(full);
 
-      // Changed since: known, but like nothing it is now, so it's looked at
+      // Changed since: known, but like nothing it is now, so it's looked at.
+      // Gone stays gone, a file a test made and removed say.
       next.set(
         full,
-        before !== undefined && !(Number(stamp.split(":")[0]) < before)
+        before !== undefined &&
+          stamp !== "missing" &&
+          !(Number(stamp.split(":")[0]) < before)
           ? "changed"
           : stamp,
       );
@@ -1335,6 +1340,18 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // uses isn't known, anything under the config's folder is part of it.
   const counts = (path: string) => {
     const full = resolve(path);
+
+    // Gone: only if it was there for the last run. One a test made, used
+    // and removed, a temp import say, wasn't.
+    if (!existsSync(full)) {
+      return (
+        full.endsWith(".snap") ||
+        basename(full) === "__snapshots__" ||
+        [...known.keys(), ...usedAtEnd].some(
+          (path) => path === full || path.startsWith(full + sep),
+        )
+      );
+    }
 
     return (
       known.has(full) ||
@@ -1381,13 +1398,18 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
         // A folder in it already known has its own watcher. A new one, moved
         // in say, reported only by its name: what's in it is new.
         if (
-          statSync(child).isDirectory() &&
+          isDirectory(child) &&
           [...known.keys()].some((path) => path.startsWith(child + sep))
         ) {
           continue;
         }
 
-        if (isChange(child)) return true;
+        // One that can't be read, a link to nothing say, isn't a change
+        try {
+          if (isChange(child)) return true;
+        } catch {
+          // The next one
+        }
       }
     } catch {
       return false;
@@ -1493,6 +1515,11 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       process.exitCode = 1;
     } finally {
       watchImports();
+      usedAtEnd = new Set(
+        usedFiles()
+          .map((f) => resolve(f))
+          .filter((f) => existsSync(f)),
+      );
       holdOpen(true);
       running = false;
     }
@@ -1518,6 +1545,11 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   let stop = watchRecursive(testDir, rerun);
 
   watchImports();
+  usedAtEnd = new Set(
+    usedFiles()
+      .map((f) => resolve(f))
+      .filter((f) => existsSync(f)),
+  );
   snapshot([], firstStart);
 
   // Once it is: a pipe to stdout is written synchronously on Linux, a test

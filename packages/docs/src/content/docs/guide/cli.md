@@ -80,6 +80,8 @@ Tests that don't match show up as skipped so the totals stay the same, and a mat
 
 A save while a run goes, or before the watchers are up, still reruns once they are. An event for a file that's as it was when the last run started, by mtime and size, like one the OS reports late or twice, or a permissions change, doesn't, like Jest. On a file system that keeps times to the second, a save in the same second a run started can look like it was there already and be missed, save again.
 
+A file a test writes in the test dir, and leaves there, is a change like yours: it reruns once after the first run, and on every run if the test writes it each time. Write test output somewhere else, like the OS temp folder.
+
 Files Node loads for a `.js` test, without bundling, are watched from the run that loads them too, and a rerun loads them again. Files imported only by a `.js` config aren't. A `matchers` module is watched.
 
 ## Workers

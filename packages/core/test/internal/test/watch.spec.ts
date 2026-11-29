@@ -7,6 +7,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -582,6 +583,58 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
       await sleep(3000);
       // A run takes a few tens of ms, piled up they'd be in the thousands
       expect(w.reruns()).toBeLessThan(60);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("doesn't rerun for a temp file a test imports and removes", async () => {
+    const ws = workspace("temp-import", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+    });
+    const dir = JSON.stringify(join(ws.dir, "test"));
+
+    // A new name each run, so Node imports it again
+    ws.write(
+      "test/a.spec.ts",
+      `import { it, expect } from "@unrift/core";\nimport { rmSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nimport { pathToFileURL } from "node:url";\nit("a", async () => {\n  const file = join(${dir}, \`gen-\${Date.now()}-\${Math.random()}.mjs\`);\n  writeFileSync(file, "export const v = 1;\\n");\n  const { v } = await import(pathToFileURL(file).href);\n  rmSync(file);\n  expect(v).toBe(1);\n});\n`,
+    );
+    const spec = join(ws.dir, "test/a.spec.ts");
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      await sleep(2000);
+      expect(w.reruns()).toBe(0);
+
+      writeFileSync(spec, readFileSync(spec, "utf8") + "\n");
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2000);
+      expect(w.reruns()).toBe(1);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("reruns for a folder moved in with a link to nothing in it", async () => {
+    const ws = workspace("dangling", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+      "staging/feat/n.spec.ts": `import { it } from "@unrift/core";\nit("linked", () => {});\n`,
+    });
+
+    symlinkSync(join(ws.dir, "nowhere"), join(ws.dir, "staging/feat/link"));
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      renameSync(join(ws.dir, "staging/feat"), join(ws.dir, "test/feat"));
+      expect(await w.waitFor(() => w.out.text.includes("linked"))).toBe(true);
     } finally {
       w.kill();
     }
