@@ -76,9 +76,9 @@ Tests that don't match show up as skipped so the totals stay the same, and a mat
 
 ## Watch mode
 
-`--watch` reruns when anything in the test dir changes, or a file a TypeScript test or config imports, like your source files. A new import is watched from the run that first loads it.
+`--watch` reruns when a file a run uses changes: a test file, a snapshot, the config, or a file a test or config imports, like your source files. A new import is watched from the run that first loads it. Another file in the test dir reruns once it was there when the last run started, a fixture a test reads say. A new one doesn't until a run uses it, like Vitest and Jest, so a file a test makes and removes never reruns.
 
-A save while a run goes, or before the watchers are up, still reruns once they are. An event for a file that didn't change since the last run started, like one the OS reports late or twice, or a permissions change, doesn't, like Jest.
+A save while a run goes, or before the watchers are up, still reruns once they are. An event for a file that's as it was when the last run started, by mtime and size, like one the OS reports late or twice, or a permissions change, doesn't, like Jest.
 
 Files Node loads for a `.js` test or config, without bundling, are watched from the run that loads them too, and a rerun loads them again. A `matchers` module is watched.
 

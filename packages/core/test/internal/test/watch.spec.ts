@@ -438,6 +438,36 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("doesn't loop on files a test makes and removes at once", async () => {
+    const ws = workspace("temp-burst", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+    });
+    const temps = JSON.stringify(
+      [1, 2, 3].map((n) => join(ws.dir, `test/t${n}.json`)),
+    );
+
+    // Each made and removed before any event is read
+    ws.write(
+      "test/a.spec.ts",
+      `import { it } from "@unrift/core";\nimport { rmSync, writeFileSync } from "node:fs";\nit("a", () => {\n  for (const f of ${temps}) {\n    writeFileSync(f, "{}");\n    rmSync(f);\n  }\n});\n`,
+    );
+    const spec = join(ws.dir, "test/a.spec.ts");
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      writeFileSync(spec, readFileSync(spec, "utf8") + "\n");
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2500);
+      expect(w.reruns()).toBe(1);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a save made before the watchers were up", async () => {
     const ws = workspace("before-watch", {
       "src/value.ts": `export const value = 1;\n`,
