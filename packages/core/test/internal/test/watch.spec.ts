@@ -860,6 +860,48 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("reruns for a missing import made, and a fixture put back", async () => {
+    const ws = workspace("put-back", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      // Node loads it, not bundled: the run never says it uses helper.mjs
+      "test/a.spec.mjs": `import { it } from "@unrift/core";\nimport { readFileSync } from "node:fs";\nimport { value } from "./helper.mjs";\nit("a", () => void readFileSync(new URL("./data.json", import.meta.url)) + value);\n`,
+      "test/data.json": "{}\n",
+      "test/b.spec.ts": `import { it } from "@unrift/core";\nit("b", () => {});\n`,
+    });
+    const settle = async (runs: number) => {
+      await w.waitFor(
+        () => w.out.text.split("for changes").length === runs + 2,
+      );
+      await sleep(1500);
+    };
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      await sleep(1500);
+      ws.write("test/helper.mjs", `export const value = 1;\n`);
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+
+      // Gone, another run, then back
+      await settle(1);
+      rmSync(join(ws.dir, "test/data.json"));
+      expect(await w.waitFor(() => w.reruns() === 2)).toBe(true);
+      await settle(2);
+      ws.write(
+        "test/b.spec.ts",
+        readFileSync(join(ws.dir, "test/b.spec.ts"), "utf8"),
+      );
+      expect(await w.waitFor(() => w.reruns() === 3)).toBe(true);
+      await settle(3);
+      ws.write("test/data.json", "{}\n");
+      expect(await w.waitFor(() => w.reruns() === 4)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  }, 30000);
+
   it("reruns for a new link to a folder of tests, and when it's gone", async () => {
     const ws = workspace("new-link", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,
@@ -880,14 +922,25 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
       );
       expect(w.reruns()).toBe(1);
 
+      // A test file added in it, by the link's path
       await w.waitFor(() => w.out.text.split("for changes").length === 3);
       await sleep(1500);
+      ws.write(
+        "shared/t.spec.ts",
+        `import { it } from "@unrift/core";\nit("added in it", () => {});\n`,
+      );
+      expect(await w.waitFor(() => w.out.text.includes("added in it"))).toBe(
+        true,
+      );
+
+      await w.waitFor(() => w.out.text.split("for changes").length === 4);
+      await sleep(1500);
       rmSync(join(ws.dir, "test/alias"));
-      expect(await w.waitFor(() => w.reruns() === 2)).toBe(true);
+      expect(await w.waitFor(() => w.reruns() === 3)).toBe(true);
     } finally {
       w.kill();
     }
-  });
+  }, 20000);
 
   it("doesn't rerun for the tests already in a test dir it moved to", async () => {
     const ws = workspace("moved-full", {

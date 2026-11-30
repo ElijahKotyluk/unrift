@@ -847,6 +847,9 @@ function realPath(path: string): string {
 const EDITOR_FILE =
   /^(\.DS_Store|4913|\..+\.sw[a-p]x?|\.#.*|#.*#|.*~|.*___jb_(tmp|old)___)$/;
 
+// Code a test may import
+const CODE_FILE = /\.[cm]?[jt]sx?$/;
+
 function isEditorFile(path: string): boolean {
   return EDITOR_FILE.test(basename(path));
 }
@@ -1384,6 +1387,12 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     // all known
     if (stopFallback) walk(configDir);
     for (const path of [...usedFiles(), ...also]) add(path);
+
+    // Known and gone since, it stays known: put back, it's a change
+    for (const path of known.keys()) {
+      if (!next.has(path) && !existsSync(path)) next.set(path, "missing");
+    }
+
     known = next;
   };
   // Like Vitest and Jest, a file reruns when it's part of the run: a test
@@ -1391,6 +1400,13 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // the test dir only once a run saw it, a fixture a test reads say. One a
   // test makes and removes was never seen. While a build fails, what it
   // uses isn't known, anything under the config's folder is part of it.
+  // By its path, a link in it may lead elsewhere
+  const inTestDir = (path: string) => {
+    const dir = resolve(testDir);
+    const full = resolve(path);
+
+    return full === dir || full.startsWith(dir + sep) || isSubpath(full, dir);
+  };
   const counts = (path: string) => {
     const full = resolve(path);
 
@@ -1414,10 +1430,12 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
     return (
       known.has(full) ||
-      (isSubpath(full, testDir) && isTestFileName(basename(full))) ||
-      // A new link to a folder of tests, the run follows it. It's in the
-      // test dir, where it leads may not be.
-      (isSubpath(dirname(full), testDir) &&
+      // A new test file, or code a test may import, like Jest. A new data
+      // file waits for a run to use it: a test's temp file isn't a change.
+      (inTestDir(full) &&
+        (isTestFileName(basename(full)) || CODE_FILE.test(full))) ||
+      // A new link to a folder of tests, the run follows it
+      (inTestDir(dirname(full)) &&
         stampOf(full).includes(":link:") &&
         changedUnder(full, 0).some((f) => isTestFileName(basename(f)))) ||
       full.endsWith(".snap") ||
@@ -1475,8 +1493,11 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
         // its name: what's in it is new.
         if (
           isDirectory(child) &&
-          [...known.keys()].some(
-            (path) => path.startsWith(child + sep) && unchanged(path),
+          [...known].some(
+            ([path, stamp]) =>
+              stamp !== "missing" &&
+              path.startsWith(child + sep) &&
+              unchanged(path),
           )
         ) {
           continue;
@@ -1548,13 +1569,18 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     rechecks = [100, 1000].map((ms) => setTimeout(recheck, ms).unref());
   };
 
-  const rerun = async (filename: string, path = filename, again = true) => {
+  const rerun = async (
+    filename: string,
+    path = filename,
+    again = true,
+    checked = false,
+  ) => {
     if (running) {
       changedDuring.set(path, filename);
       return;
     }
 
-    if (!isChange(path)) {
+    if (!checked && !isChange(path)) {
       // A folder just made is reported before what's written into it, which
       // its new watcher can miss. Looked at once more.
       if (again && isDirectory(path)) {
@@ -1604,7 +1630,11 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
         // What the run found there is known now. One saved since it started
         // isn't, so a recheck looks at it
         for (const path of changedUnder(testDir, 0)) {
-          if (!known.has(resolve(path)) && !modifiedSince(path, runStart)) {
+          if (
+            !known.has(resolve(path)) &&
+            !isEditorFile(path) &&
+            !modifiedSince(path, runStart)
+          ) {
             known.set(resolve(path), stampOf(path));
           }
         }
@@ -1630,7 +1660,8 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
     changedDuring.clear();
 
-    if (next) return void rerun(next[1], next[0]);
+    // Looked at just now, it may be gone by a second look
+    if (next) return void rerun(next[1], next[0], true, true);
 
     if (moved) logWatching(testDir);
     else {
