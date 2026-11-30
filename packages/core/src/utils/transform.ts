@@ -381,6 +381,30 @@ function merged(graphs: ImportGraph[]): ImportGraph {
   };
 }
 
+/** The package a file is in, by its nearest package.json with a name. */
+function packageOf(file: string): { name: string; dir: string } | undefined {
+  for (let dir = dirname(file); ; dir = dirname(dir)) {
+    try {
+      const name = JSON.parse(
+        readFileSync(join(dir, "package.json"), "utf8"),
+      ).name;
+
+      if (typeof name === "string") return { name, dir };
+    } catch {
+      // None here
+    }
+
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+/** The package a bare specifier names: "pkg/sub" and "@scope/pkg/sub". */
+function packageNamed(spec: string): string {
+  const parts = spec.split("/");
+
+  return spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+}
+
 /** What importGraph() finds. */
 export type ImportGraph = {
   files: string[];
@@ -410,6 +434,18 @@ export async function importGraph(
   if (entries.length === 0) return { files: [], lazy: [] };
 
   const projectRoot = findProjectRoot(dirname(entries[0]));
+  // One that imports a matchers module back would keep the first test
+  // file's copy of it, bundled it gets each file's
+  const own = new Set([...entries, ...matchers].map((f) => safeRealpath(f)));
+  // A package a matchers module is in, imported by its name. Any of it
+  // counts: it may lead to the module. Not the project's own.
+  const ownPackages = new Set(
+    matchers.flatMap((f) => {
+      const found = packageOf(f);
+
+      return found && found.dir !== projectRoot ? [found.name] : [];
+    }),
+  );
 
   try {
     // All of them in one: what one imports, another's import() gets shared
@@ -455,24 +491,27 @@ export async function importGraph(
 
     for (const start of starts) reach(start, seen, lazy);
 
-    // One that imports a matchers module back would keep the first test
-    // file's copy of it, bundled it gets each file's
-    const own = new Set([...entries, ...matchers].map((f) => safeRealpath(f)));
     // What an import() target reaches, its own import() targets too: Node
     // runs those unbundled once it's shared
-    const closure = (from: string, found: Set<string>) => {
+    const closure = (
+      from: string,
+      found: Set<string>,
+      named: Set<string> = new Set(),
+    ) => {
       if (found.has(from) || !inputs[from]) return;
       found.add(from);
 
       for (const edge of inputs[from].imports) {
         if (
-          !edge.external &&
-          (edge.kind === "import-statement" ||
-            edge.kind === "require-call" ||
-            edge.kind === "dynamic-import")
+          edge.kind !== "import-statement" &&
+          edge.kind !== "require-call" &&
+          edge.kind !== "dynamic-import"
         ) {
-          closure(edge.path, found);
+          continue;
         }
+
+        if (edge.external) named.add(edge.path);
+        else closure(edge.path, found, named);
       }
     };
 
@@ -567,8 +606,9 @@ export async function importGraph(
     // Each import() target with all it reaches, if Node loads all of it
     for (const target of new Set(lazy)) {
       const all = new Set<string>();
+      const named = new Set<string>();
 
-      closure(target, all);
+      closure(target, all, named);
 
       const fresh = [...all].filter((input) => !seen.has(input));
 
@@ -576,6 +616,7 @@ export async function importGraph(
         ![...all].some((input) =>
           own.has(safeRealpath(resolve(projectRoot, input))),
         ) &&
+        ![...named].some((spec) => ownPackages.has(packageNamed(spec))) &&
         fresh.every(importsLoad) &&
         fresh.every(loadsInNode) &&
         fresh.every(linksInNode)

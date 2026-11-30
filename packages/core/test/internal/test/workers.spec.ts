@@ -5,8 +5,10 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import {
@@ -763,16 +765,11 @@ for (let i = 0; i < 2; i++) {
     mkdirSync(join(dir, "test"), { recursive: true });
     writeFileSync(
       join(dir, "unrift.config.ts"),
-      `export default { testDir: "test", matchers: ["./setup.mjs", "./setup.ts", "./optional.ts"] };\n`,
+      `export default { testDir: "test", matchers: ["./setup.mjs", "./setup.ts"] };\n`,
     );
     writeFileSync(
       join(dir, "setup.mjs"),
       `import { beforeEach } from "@unrift/core";\nexport const later = () => import("./store.ts");\nbeforeEach(async () => {\n  (await import("./counter.ts")).counter.n++;\n});\n`,
-    );
-    // Its import() of a file that isn't there doesn't build, Node never runs it
-    writeFileSync(
-      join(dir, "optional.ts"),
-      `export const local = () => import("./local-overrides.ts");\n`,
     );
     // Only setup.mjs's import() reaches it: shared once the graph of both builds
     writeFileSync(
@@ -811,6 +808,115 @@ for (let i = 0; i < 2; i++) {
     );
 
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 1]);
+  });
+
+  it("shares what the others' import() reaches when one matchers module doesn't build", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/one-broken");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(
+      join(dir, "unrift.config.ts"),
+      `export default { testDir: "test", matchers: ["./optional.ts", "./setup.ts"] };\n`,
+    );
+    // Its import() of a file that isn't there doesn't build, Node never runs it
+    writeFileSync(
+      join(dir, "optional.ts"),
+      `export const local = () => import("./local-overrides.ts");\n`,
+    );
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `import { beforeEach } from "@unrift/core";\nbeforeEach(async () => {\n  (await import("./counter.ts")).counter.n++;\n});\n`,
+    );
+    writeFileSync(
+      join(dir, "counter.ts"),
+      `export const counter = { n: 0 };\n`,
+    );
+    writeFileSync(
+      join(dir, "test/a.spec.ts"),
+      `import { it, expect } from "@unrift/core";\nimport { counter } from "../counter.ts";\nit("a", () => expect(counter.n).toBe(1));\n`,
+    );
+
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [
+        resolve(process.cwd(), "bin/unrift.mjs"),
+        "--config",
+        join(dir, "unrift.config.ts"),
+        "--json",
+      ],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...process.env, CI: "" },
+        timeout: 20_000,
+      },
+    );
+
+    expect([status, JSON.parse(stdout).passed]).toEqual([0, 1]);
+  });
+
+  it("bundles an import() target that imports a matchers package by its name", () => {
+    // Not under the test dir: its link to this package would lead back in
+    const dir = join(tmpdir(), `unrift-pkg-back-${process.pid}`);
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    mkdirSync(join(dir, "node_modules/pkg-matchers"), { recursive: true });
+    mkdirSync(join(dir, "node_modules/@unrift"), { recursive: true });
+    // A project of its own, its bundles find its packages
+    writeFileSync(
+      join(dir, "package.json"),
+      `{ "name": "pkg-back", "type": "module" }\n`,
+    );
+    symlinkSync(process.cwd(), join(dir, "node_modules/@unrift/core"));
+    writeFileSync(
+      join(dir, "node_modules/pkg-matchers/package.json"),
+      `{ "name": "pkg-matchers", "type": "module", "exports": "./index.js" }\n`,
+    );
+    writeFileSync(
+      join(dir, "node_modules/pkg-matchers/index.js"),
+      `export const db = [];\n`,
+    );
+    writeFileSync(
+      join(dir, "unrift.config.ts"),
+      `export default { testDir: "test", matchers: ["pkg-matchers", "./setup.ts"] };\n`,
+    );
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `import { beforeEach } from "@unrift/core";\nbeforeEach(async () => {\n  (await import("./fixtures.ts")).reset();\n});\n`,
+    );
+    // Shared, it would keep the first file's copy of pkg-matchers
+    writeFileSync(
+      join(dir, "fixtures.ts"),
+      `import { db } from "pkg-matchers";\nexport const reset = () => void (db.length = 0);\nexport const seed = () => db.push("row");\n`,
+    );
+
+    for (const name of ["a", "b"]) {
+      writeFileSync(
+        join(dir, `test/${name}.spec.ts`),
+        `import { it, expect } from "@unrift/core";\nimport { db } from "pkg-matchers";\nimport { seed } from "../fixtures.ts";\nit("${name}", () => {\n  seed();\n  expect(db).toEqual(["row"]);\n});\n`,
+      );
+    }
+
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [
+        resolve(process.cwd(), "bin/unrift.mjs"),
+        "--config",
+        join(dir, "unrift.config.ts"),
+        "--json",
+      ],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...process.env, CI: "" },
+        timeout: 20_000,
+      },
+    );
+
+    rmSync(dir, { recursive: true, force: true });
+    expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
   });
 
   it("bundles an import() target that re-exports a type", () => {
