@@ -850,6 +850,16 @@ for (let i = 0; i < 2; i++) {
       join(dir, "declared.ts"),
       `declare const require: { resolve(id: string): string };\nexport const found = () => require.resolve("node:path");\n`,
     );
+    // Declared, but not for the file: a global in a declare block, and a
+    // function's own require
+    writeFileSync(
+      join(dir, "global-dir.ts"),
+      `declare global {\n  var __dirname: string;\n}\nexport const gd = () => __dirname.length > 0;\n`,
+    );
+    writeFileSync(
+      join(dir, "local-require.ts"),
+      `export function helper() {\n  const require = 1;\n  return require;\n}\nexport const lr = () => typeof require.resolve;\n`,
+    );
     // A cycle through an import()
     writeFileSync(
       join(dir, "cycle-a.ts"),
@@ -861,11 +871,11 @@ for (let i = 0; i < 2; i++) {
     );
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nexport const more = () => [import("./esm-dir.ts"), import("./plain.js"), import("./outer.ts"), import("./paths.ts"), import("./declared.ts")];\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (await import("./dir-state.ts")).ds.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nexport const more = () => [import("./esm-dir.ts"), import("./plain.js"), import("./outer.ts"), import("./paths.ts"), import("./declared.ts"), import("./global-dir.ts"), import("./local-require.ts")];\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (await import("./dir-state.ts")).ds.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
     );
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nimport { ds } from "../dir-state.ts";\nimport { where } from "../esm-dir.ts";\nimport { p } from "../plain.js";\nimport { later } from "../outer.ts";\nimport { where as resolvePath } from "../paths.ts";\nimport { found } from "../declared.ts";\nit("a", () => expect([state.n, ds.n, state.kind, state.label, fixture, h, where, p]).toEqual([1, 1, "a", "l", "u", "m", true, "d"]));\nit("lazy", async () => expect([await later(), typeof resolvePath(), typeof found()]).toEqual(["u", "string", "string"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, 1]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nimport { ds } from "../dir-state.ts";\nimport { where } from "../esm-dir.ts";\nimport { p } from "../plain.js";\nimport { later } from "../outer.ts";\nimport { where as resolvePath } from "../paths.ts";\nimport { found } from "../declared.ts";\nimport { gd } from "../global-dir.ts";\nimport { lr } from "../local-require.ts";\nit("a", () => expect([state.n, ds.n, state.kind, state.label, fixture, h, where, p]).toEqual([1, 1, "a", "l", "u", "m", true, "d"]));\nit("lazy", async () => expect([await later(), typeof resolvePath(), typeof found(), gd(), lr()]).toEqual(["u", "string", "string", true, "function"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, 1]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {

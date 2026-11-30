@@ -512,13 +512,12 @@ function nodeLoads(
   const esm = moduleFormat(path) === "module";
   if (!esm) return true;
 
-  // One it declares itself, `const require = createRequire(...)` say, is
-  // its own
+  // One it binds itself at its top level, `const require = createRequire(
+  // ...)` say, is its own. Only a line that starts with the binding: one in
+  // a function or a `declare` block is indented, `declare const` is
+  // dropped.
   const declares = (name: string) =>
-    new RegExp(
-      // Not `declare const require`, TypeScript drops that
-      `(?<!\\bdeclare\\s+)\\b(const|let|var|function|class)\\s+${name}\\b|\\bimport\\s*\\{[^}]*\\b${name}\\b`,
-    ).test(text);
+    new RegExp(`^(const|let|var)\\s+${name}\\s*=`, "m").test(text);
   const uses: Record<string, RegExp> = {
     __dirname: /\b__dirname\b/,
     __filename: /\b__filename\b/,
