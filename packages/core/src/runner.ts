@@ -1325,7 +1325,9 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       const full = resolve(path);
       const stamp = stampOf(full);
 
-      if (isEditorFile(full)) return;
+      // Not a folder, or a link to one, like the watcher. Its stamp would be
+      // the folder's, which a file made and removed in it changes
+      if (isEditorFile(full) || isFolder(full)) return;
 
       // Changed since: known, but like nothing it is now, so it's looked at.
       // So is a test file the run didn't find, moved in with its old time.
@@ -1364,10 +1366,6 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
           continue;
         }
-
-        // Not through a link to a folder, like the watcher. Its stamp would
-        // be the folder's, which a file made and removed in it changes
-        if (entry.isSymbolicLink() && isFolder(path)) continue;
 
         add(path);
       }
@@ -1459,11 +1457,14 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
           continue;
         }
 
-        // A folder in it already known has its own watcher. A new one, moved
-        // in say, reported only by its name: what's in it is new.
+        // A folder in it already known has its own watcher, a file in it is
+        // there as it was. A new one, moved in or back say, reported only by
+        // its name: what's in it is new.
         if (
           isDirectory(child) &&
-          [...known.keys()].some((path) => path.startsWith(child + sep))
+          [...known.keys()].some(
+            (path) => path.startsWith(child + sep) && unchanged(path),
+          )
         ) {
           continue;
         }

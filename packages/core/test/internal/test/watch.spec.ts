@@ -484,6 +484,19 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
 
       renameSync(join(ws.dir, "staging/feat"), join(ws.dir, "test/feat"));
       expect(await w.waitFor(() => w.out.text.includes("nested"))).toBe(true);
+
+      // Out and back in, its tests were known gone
+      await w.waitFor(() => w.out.text.split("for changes").length === 3);
+      renameSync(join(ws.dir, "test/feat"), join(ws.dir, "staging/feat"));
+      expect(await w.waitFor(() => w.reruns() === 2)).toBe(true);
+      await w.waitFor(() => w.out.text.split("for changes").length === 4);
+      // Once the checks after the run are done, only its event says so
+      await sleep(1500);
+      renameSync(join(ws.dir, "staging/feat"), join(ws.dir, "test/feat"));
+      expect(await w.waitFor(() => w.reruns() === 3)).toBe(true);
+      expect(
+        await w.waitFor(() => w.out.text.split("nested").length - 1 === 2),
+      ).toBe(true);
     } finally {
       w.kill();
     }
