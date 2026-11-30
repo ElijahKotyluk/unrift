@@ -756,21 +756,26 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
   });
 
-  it("shares a file one matchers module imports, whatever another reaches it by", () => {
+  it("shares a file one matchers module imports, whatever another of the same name reaches it by", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/two-matchers");
 
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(join(dir, "test"), { recursive: true });
     writeFileSync(
       join(dir, "unrift.config.ts"),
-      `export default { testDir: "test", matchers: ["./a-setup.ts", "./b-setup.ts"] };\n`,
+      `export default { testDir: "test", matchers: ["./setup.mjs", "./setup.ts"] };\n`,
     );
     writeFileSync(
-      join(dir, "a-setup.ts"),
-      `export const later = () => import("./store.ts");\n`,
+      join(dir, "setup.mjs"),
+      `import { beforeEach } from "@unrift/core";\nexport const later = () => import("./store.ts");\nbeforeEach(async () => {\n  (await import("./counter.ts")).counter.n++;\n});\n`,
+    );
+    // Only setup.mjs's import() reaches it: shared once the graph of both builds
+    writeFileSync(
+      join(dir, "counter.ts"),
+      `export const counter = { n: 0 };\n`,
     );
     writeFileSync(
-      join(dir, "b-setup.ts"),
+      join(dir, "setup.ts"),
       `import { beforeEach } from "@unrift/core";\nimport { store } from "./store.ts";\nbeforeEach(() => {\n  store.items.length = 0;\n  store.items.push("seed");\n});\n`,
     );
     writeFileSync(
@@ -781,7 +786,7 @@ for (let i = 0; i < 2; i++) {
     // Mocked, store.ts is still the one b-setup.ts seeds
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect, mock } from "@unrift/core";\nimport { store } from "../store.ts";\nmock.module("../db.ts", () => ({ name: () => "mocked" }));\nit("a", () => expect(store.items).toEqual(["seed"]));\n`,
+      `import { it, expect, mock } from "@unrift/core";\nimport { store } from "../store.ts";\nimport { counter } from "../counter.ts";\nmock.module("../db.ts", () => ({ name: () => "mocked" }));\nit("a", () => expect([store.items, counter.n]).toEqual([["seed"], 1]));\n`,
     );
 
     const { status, stdout } = spawnSync(

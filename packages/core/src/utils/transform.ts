@@ -398,6 +398,8 @@ export async function importGraph(
     const result = await build({
       entryPoints: entries,
       outdir: join(projectRoot, ".unrift-graph"),
+      // setup.ts and setup.mjs, say: only the graph is read, not the files
+      entryNames: "[dir]/[name]-[hash]",
       write: false,
       bundle: true,
       format: "esm",
@@ -707,6 +709,8 @@ function compileEach(
       absWorkingDir: projectRoot,
       outdir: join(projectRoot, ".unrift-links"),
       outbase: projectRoot,
+      // x.ts next to x.js, say: each by its own name
+      entryNames: "[dir]/[name]-[hash]",
       bundle: false,
       write: false,
       metafile: true,
