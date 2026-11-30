@@ -798,6 +798,12 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
       expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
       await sleep(2000);
       expect(w.reruns()).toBe(1);
+
+      // Your own edit after it, through the link, is a change
+      const spec = join(ws.dir, "test/a.spec.ts");
+
+      writeFileSync(spec, readFileSync(spec, "utf8") + "\n");
+      expect(await w.waitFor(() => w.reruns() === 2)).toBe(true);
     } finally {
       w.kill();
     }

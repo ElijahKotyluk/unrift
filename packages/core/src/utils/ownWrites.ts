@@ -13,10 +13,11 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 /** The path with links resolved, its folder's when it's gone. */
 function realPath(path: string): string {
   try {
-    return realpathSync(path);
+    // The native one, it's called for most paths watch mode looks at
+    return realpathSync.native(path);
   } catch {
     try {
-      return join(realpathSync(dirname(path)), basename(path));
+      return join(realpathSync.native(dirname(path)), basename(path));
     } catch {
       return path;
     }
