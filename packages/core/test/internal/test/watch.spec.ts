@@ -776,6 +776,33 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("doesn't rerun for its own inline snapshot in a test dir that's a link", async () => {
+    const ws = workspace("linked-inline", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "real-tests/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+    });
+
+    symlinkSync(join(ws.dir, "real-tests"), join(ws.dir, "test"));
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      // unrift notes the write by its real path, the watcher reports the link
+      writeFileSync(
+        join(ws.dir, "real-tests/a.spec.ts"),
+        `import { it, expect } from "@unrift/core";\nit("a", () => expect({ a: 1 }).toMatchInlineSnapshot());\n`,
+      );
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2000);
+      expect(w.reruns()).toBe(1);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a test file moved in during the first run", async () => {
     const ws = workspace("moved-first", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,

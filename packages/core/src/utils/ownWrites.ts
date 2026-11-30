@@ -7,8 +7,21 @@
  * watcher is in the main thread.
  */
 
-import { statSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+
+/** The path with links resolved, its folder's when it's gone. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    try {
+      return join(realpathSync(dirname(path)), basename(path));
+    } catch {
+      return path;
+    }
+  }
+}
 
 /** Path to its stamp, kept across runs. Only an unchanged path matches. */
 const written = new Map<string, string>();
@@ -57,7 +70,10 @@ export function addWrites(entries: Array<[string, string]>): void {
 
 /** Whether `path` is as unrift left it. */
 export function isOwnWrite(path: string): boolean {
-  const full = resolve(path);
+  // By the path given, or its real one: a write is noted by the path it
+  // was made at, a watcher on a linked folder reports the link
+  const given = resolve(path);
+  const full = written.has(given) ? given : realPath(given);
   const own = written.get(full);
 
   if (own === undefined) return false;
