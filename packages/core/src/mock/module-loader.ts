@@ -15,6 +15,11 @@ import type { LoadHookSync, ResolveHookSync } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  lineStarts,
+  readInlineSourceMap,
+  shiftColumns,
+} from "../coverage/sourcemap.js";
 import { moduleFormat } from "../utils/moduleFormat.js";
 import { tsSpecifiers } from "../utils/tsSpecifiers.js";
 import { MOCKS_GLOBAL_KEY, MOCK_URL_PREFIX, registrations } from "./module.js";
@@ -314,9 +319,12 @@ function compile(
  * CommonJS lookup can't find.
  */
 function requireByName(code: string, dir: string): string {
-  return code.replace(
+  const starts = lineStarts(code);
+  const shifts: Array<{ line: number; column: number; by: number }> = [];
+
+  const out = code.replace(
     /\brequire\((["'])(\.\.?\/[^"']+)\1\)/g,
-    (call, quote: string, spec: string) => {
+    (call, quote: string, spec: string, offset: number) => {
       const plain = [
         spec,
         `${spec}.js`,
@@ -332,8 +340,33 @@ function requireByName(code: string, dir: string): string {
         existsSync(join(dir, name)),
       );
 
-      return found ? `require(${quote}${found}${quote})` : call;
+      if (!found) return call;
+
+      // What comes after the name on its line moves, so does its map
+      const end = offset + call.length - 2;
+      let line = starts.length - 1;
+
+      while (starts[line] > end) line--;
+
+      shifts.push({
+        line,
+        column: end - starts[line],
+        by: found.length - spec.length,
+      });
+
+      return `require(${quote}${found}${quote})`;
     },
+  );
+
+  const map = shifts.length ? readInlineSourceMap(out) : null;
+
+  if (!map) return out;
+
+  const mapped = { ...map, mappings: shiftColumns(map.mappings, shifts) };
+
+  return out.replace(
+    /base64,[A-Za-z0-9+/=]+\s*$/,
+    `base64,${Buffer.from(JSON.stringify(mapped)).toString("base64")}\n`,
   );
 }
 

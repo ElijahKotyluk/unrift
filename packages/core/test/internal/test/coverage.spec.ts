@@ -175,6 +175,13 @@ export function boom(): never {
       "src/broken.ts": `// broken
 export const y = ;
 `,
+      // Its require() gets the name kind/index.ts, the call after it keeps its column
+      "src/req.cts": `export const req = (): number => require("./kind").boom(1, 2);
+`,
+      "src/kind/index.ts": `export const boom = (a: number, b: number): never => {
+  throw new Error("kind" + (a + b));
+};
+`,
       // Node loads these .ts files, unrift compiles them
       "test/a.spec.mjs": `import { it } from "@unrift/core";
 import { boom } from "../src/boom.ts";
@@ -183,6 +190,10 @@ it("throws", () => boom());
       "test/c.spec.mjs": `import { it } from "@unrift/core";
 import { y } from "../src/broken.ts";
 it("never", () => void y);
+`,
+      "test/d.spec.mjs": `import { it } from "@unrift/core";
+import { req } from "../src/req.cts";
+it("throws", () => req());
 `,
       // Bundled, its bundle is cached under node_modules
       "test/b.spec.ts": `import { it } from "@unrift/core";
@@ -222,6 +233,7 @@ it("throws", () => {
     expect(stack("a.spec.mjs")).toContain("src/boom.ts:7:");
     expect(stack("b.spec.ts")).toContain("test/b.spec.ts:5:");
     expect(stack("c.spec.mjs")).toContain(`${dir}/src/broken.ts:2:`);
+    expect(stack("d.spec.mjs")).toContain("src/req.cts:1:52)");
   });
 
   it("maps lines from before inline snapshots were written", () => {
