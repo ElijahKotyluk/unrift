@@ -398,6 +398,11 @@ function packageOf(file: string): { name: string; dir: string } | undefined {
   }
 }
 
+/** unrift by any name it's imported by: unrift, @unrift/core and the rest. */
+function isUnrift(name: string): boolean {
+  return name === "unrift" || name.startsWith("@unrift/");
+}
+
 /** The package a bare specifier names: "pkg/sub" and "@scope/pkg/sub". */
 function packageNamed(spec: string): string {
   const parts = spec.split("/");
@@ -629,7 +634,7 @@ export async function importGraph(
         !reachesOwnPackage(target, named) &&
         // One that imports unrift may add hooks at its top level: shared,
         // they'd run for the first test file only. Bundled, for each.
-        ![...named].some((spec) => packageNamed(spec) === "@unrift/core") &&
+        ![...named].some((spec) => isUnrift(packageNamed(spec))) &&
         fresh.every(importsLoad) &&
         fresh.every(loadsInNode) &&
         fresh.every(linksInNode)

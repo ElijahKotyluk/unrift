@@ -970,6 +970,42 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
   });
 
+  it("doesn't share an import() target that imports unrift by any name", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/lazy-unrift");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `export const a = () => import("./by-name.ts");\nexport const b = () => import("./by-core.ts");\nexport const c = () => import("./plain.ts");\n`,
+    );
+    // The name users import, and the package it re-exports
+    writeFileSync(
+      join(dir, "by-name.ts"),
+      `import { beforeEach } from "unrift";\nbeforeEach(() => {});\n`,
+    );
+    writeFileSync(
+      join(dir, "by-core.ts"),
+      `import { beforeEach } from "@unrift/core";\nbeforeEach(() => {});\n`,
+    );
+    writeFileSync(join(dir, "plain.ts"), `export const n = 1;\n`);
+
+    const setup = JSON.stringify(join(dir, "setup.ts"));
+    const { stdout } = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { importGraph } from ${JSON.stringify(resolve(process.cwd(), "dist/esm/utils/transform.js"))};
+const { files } = await importGraph([${setup}], [${setup}]);
+console.log(JSON.stringify(files.map((f) => f.split("/").pop()).sort()));`,
+      ],
+      { encoding: "utf8", cwd: dir, timeout: 20_000 },
+    );
+
+    expect(JSON.parse(stdout)).toEqual(["plain.ts", "setup.ts"]);
+  });
+
   it("bundles an import() target that re-exports a type", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/type-export");
 
