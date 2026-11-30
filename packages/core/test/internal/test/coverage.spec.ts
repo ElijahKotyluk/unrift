@@ -136,12 +136,17 @@ it("hello", () => expect(hello("x")).toBe("hi x"));
   it("maps TypeScript Node loads, compiled, back to its lines", () => {
     const ws = workspace("compiled", {
       "src/math.ts": MATH,
-      // Not bundled: Node loads math.ts, unrift compiles it
+      // CommonJS, its exports go above the code
+      "src/math.cts": MATH,
+      // Not bundled: Node loads them, unrift compiles them
       "test/a.spec.mjs": `import { it, expect } from "@unrift/core";
 import { add, sign } from "../src/math.ts";
+import cjs from "../src/math.cts";
 it("adds", () => {
   expect(add(1, 2)).toBe(3);
   expect(sign(1)).toBe("pos");
+  expect(cjs.add(1, 2)).toBe(3);
+  expect(cjs.sign(1)).toBe("pos");
 });
 `,
     });
@@ -150,13 +155,15 @@ it("adds", () => {
 
     expect(status).toBe(0);
 
-    const math = fileIn(report, "src/math.ts")!;
-
     // The same as bundled
-    expect(math.uncoveredLines).toEqual([12, 13, 16, 17, 18, 19]);
-    expect(math.lines).toMatchObject({ covered: 8, total: 14 });
-    expect(math.functions).toMatchObject({ covered: 2, total: 3 });
-    expect(math.branches).toMatchObject({ covered: 0, total: 1 });
+    for (const name of ["src/math.ts", "src/math.cts"]) {
+      const math = fileIn(report, name)!;
+
+      expect(math.uncoveredLines).toEqual([12, 13, 16, 17, 18, 19]);
+      expect(math.lines).toMatchObject({ covered: 8, total: 14 });
+      expect(math.functions).toMatchObject({ covered: 2, total: 3 });
+      expect(math.branches).toMatchObject({ covered: 0, total: 1 });
+    }
   });
 
   it("points errors at TypeScript lines, compiled or bundled", () => {

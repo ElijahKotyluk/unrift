@@ -16,6 +16,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  dropPrologue,
   lineStarts,
   readInlineSourceMap,
   shiftColumns,
@@ -337,6 +338,12 @@ function compile(
     }
 
     code = result.outputFiles[0].text;
+
+    // Its exports aren't a line or function of the file, for coverage
+    if (format === "commonjs") {
+      code = withMap(code, (mappings) => dropPrologue(mappings));
+    }
+
     compiled.set(key, code);
   }
 
@@ -394,13 +401,20 @@ function requireByName(code: string, dir: string): string {
     },
   );
 
-  const map = shifts.length ? readInlineSourceMap(out) : null;
+  return shifts.length
+    ? withMap(out, (mappings) => shiftColumns(mappings, shifts))
+    : out;
+}
 
-  if (!map) return out;
+/** Code with its inline source map's mappings changed. */
+function withMap(code: string, change: (mappings: string) => string): string {
+  const map = readInlineSourceMap(code);
 
-  const mapped = { ...map, mappings: shiftColumns(map.mappings, shifts) };
+  if (!map) return code;
 
-  return out.replace(
+  const mapped = { ...map, mappings: change(map.mappings) };
+
+  return code.replace(
     /base64,[A-Za-z0-9+/=]+\s*$/,
     `base64,${Buffer.from(JSON.stringify(mapped)).toString("base64")}\n`,
   );

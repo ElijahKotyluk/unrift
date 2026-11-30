@@ -188,3 +188,27 @@ function writeVlq(value: number): string {
 
   return out;
 }
+
+/**
+ * Takes out the first lines that only map to the start of the file:
+ * esbuild's CommonJS exports, put above the code, aren't the file's. Their
+ * segments hold no change of place, so the rest stays as it was.
+ */
+export function dropPrologue(mappings: string): string {
+  const lines = mappings.split(";");
+
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i]) continue;
+
+    const own = lines[i]
+      .split(",")
+      .every((segment) => segment.slice(readOneVlq(segment)[1]) === "AAA");
+
+    // The first that maps elsewhere is the code, and what follows
+    if (!own) break;
+
+    lines[i] = "";
+  }
+
+  return lines.join(";");
+}
