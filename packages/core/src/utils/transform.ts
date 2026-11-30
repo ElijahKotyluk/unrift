@@ -9,6 +9,7 @@ import {
   lstatSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
   renameSync,
 } from "node:fs";
@@ -473,6 +474,7 @@ function nodeLoads(
   if (!CODE.test(path)) return false;
 
   const ts = /\.[cm]?ts$/.test(path);
+  const commonJs = moduleFormat(path) === "commonjs";
 
   for (const edge of inputs[input].imports) {
     if (edge.external) continue;
@@ -481,16 +483,32 @@ function nodeLoads(
 
     // A tsconfig path, say
     if (!spec.startsWith(".") && !isAbsolute(spec)) return false;
-    // From a JavaScript file Node needs the full name. From a TypeScript
-    // one the loader tries what tsSpecifiers gives, not a package.json
-    // main say.
-    const target = resolve(projectRoot, edge.path);
-    const names =
-      ts && spec.startsWith(".") ? [spec, ...tsSpecifiers(spec)] : [spec];
 
-    if (!names.some((name) => resolve(dirname(path), name) === target)) {
+    const target = resolve(projectRoot, edge.path);
+    const require = commonJs || edge.kind === "require-call";
+
+    // An ES module gets only the names Node's lexer finds in CommonJS, the
+    // bundle any
+    if (!require && moduleFormat(target) === "commonjs") return false;
+
+    // The file Node finds first is the bundle's: CommonJS tries .js and an
+    // index.js, an ES module the name as written, then the loader what
+    // tsSpecifiers gives from a TypeScript file. A folder's package.json
+    // main only the bundle reads.
+    const dir = dirname(path);
+
+    if (require && existsSync(join(resolve(dir, spec), "package.json"))) {
       return false;
     }
+
+    const names = [
+      spec,
+      ...(require ? [`${spec}.js`, `${spec}.json`, `${spec}/index.js`] : []),
+      ...(ts && spec.startsWith(".") ? tsSpecifiers(spec) : []),
+    ];
+    const first = names.map((name) => resolve(dir, name)).find(isFile);
+
+    if (first !== target) return false;
   }
 
   // Written as an ES module in a CommonJS package: Node gives an import of
@@ -517,7 +535,9 @@ function nodeLoads(
   // a function or a `declare` block is indented, `declare const` is
   // dropped.
   const declares = (name: string) =>
-    new RegExp(`^(const|let|var)\\s+${name}\\s*=`, "m").test(text);
+    new RegExp(`^(export\\s+)?(const|let|var)\\s+${name}\\s*[:=]`, "m").test(
+      text,
+    );
   const uses: Record<string, RegExp> = {
     __dirname: /\b__dirname\b/,
     __filename: /\b__filename\b/,
@@ -529,6 +549,14 @@ function nodeLoads(
   return Object.entries(uses).every(
     ([name, use]) => !use.test(text) || declares(name),
   );
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
 }
 
 const SHARED_CJS = "unrift-shared-cjs";
