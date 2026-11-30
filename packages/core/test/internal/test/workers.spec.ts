@@ -756,6 +756,52 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
   });
 
+  it("bundles an import() target that re-exports a type", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/type-export");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(
+      join(dir, "unrift.config.ts"),
+      `export default { testDir: "test", matchers: ["./setup.ts"] };\n`,
+    );
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `export const later = () => import("./barrel.ts");\n`,
+    );
+    // Compiled on its own, Shape stays a name Node can't find in types.ts
+    writeFileSync(
+      join(dir, "barrel.ts"),
+      `export { Shape, real } from "./types.ts";\nexport const make = () => 2;\n`,
+    );
+    writeFileSync(
+      join(dir, "types.ts"),
+      `export interface Shape { n: number }\nexport const real = 1;\n`,
+    );
+    writeFileSync(
+      join(dir, "test/a.spec.ts"),
+      `import { it, expect } from "@unrift/core";\nimport { make, real } from "../barrel.ts";\nit("a", () => expect(make() + real).toBe(3));\n`,
+    );
+
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [
+        resolve(process.cwd(), "bin/unrift.mjs"),
+        "--config",
+        join(dir, "unrift.config.ts"),
+        "--json",
+      ],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...process.env, CI: "" },
+        timeout: 20_000,
+      },
+    );
+
+    expect([status, JSON.parse(stdout).passed]).toEqual([0, 1]);
+  });
+
   it("mocks what an import() target imports, whatever ran before", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/lazy-mock");
 

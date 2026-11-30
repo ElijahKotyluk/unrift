@@ -1,4 +1,10 @@
-import { build, transformSync, type Metafile, type Plugin } from "esbuild";
+import {
+  build,
+  buildSync,
+  transformSync,
+  type Metafile,
+  type Plugin,
+} from "esbuild";
 import { threadId } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import {
@@ -478,6 +484,22 @@ export async function importGraph(
       };
     const importsLoad = memo(imports, true);
     const loadsInNode = memo(loads, false);
+    // Each file compiled on its own, like the loader does, once a call
+    let each: Map<string, Compiled> | null | undefined;
+    const links = new Map<string, boolean>();
+    const linksInNode = (input: string) => {
+      let found = links.get(input);
+
+      if (found === undefined) {
+        each ??= compileEach(inputs, projectRoot);
+        found =
+          each !== null &&
+          namesLink(input, inputs, each, formatOf, projectRoot);
+        links.set(input, found);
+      }
+
+      return found;
+    };
     // Once a run, each test file's bundle compares them
     const reals = new Map<string, string>();
     const realOf = (input: string) => {
@@ -531,7 +553,8 @@ export async function importGraph(
           own.has(safeRealpath(resolve(projectRoot, input))),
         ) &&
         fresh.every(importsLoad) &&
-        fresh.every(loadsInNode)
+        fresh.every(loadsInNode) &&
+        fresh.every(linksInNode)
       ) {
         for (const input of fresh) {
           seen.add(input);
@@ -658,6 +681,125 @@ function nodeLoads(
   return Object.entries(uses).every(
     ([name, use]) => !use.test(text) || declares(name),
   );
+}
+
+type Compiled = { code: string; exports: string[] };
+
+/**
+ * The project's code files of the graph, each compiled on its own like the
+ * loader compiles them: what Node links. Null if it doesn't build.
+ */
+function compileEach(
+  inputs: Metafile["inputs"],
+  projectRoot: string,
+): Map<string, Compiled> | null {
+  const files = Object.keys(inputs).filter(
+    (input) => CODE.test(input) && !input.includes("node_modules"),
+  );
+
+  try {
+    const result = buildSync({
+      entryPoints: files.map((input) => resolve(projectRoot, input)),
+      absWorkingDir: projectRoot,
+      outdir: join(projectRoot, ".unrift-links"),
+      outbase: projectRoot,
+      bundle: false,
+      write: false,
+      metafile: true,
+      format: "esm",
+      platform: "node",
+      target: "node22",
+      logLevel: "silent",
+    });
+    const texts = new Map(result.outputFiles.map((f) => [f.path, f.text]));
+    const found = new Map<string, Compiled>();
+
+    for (const [out, meta] of Object.entries(result.metafile.outputs)) {
+      if (!meta.entryPoint) continue;
+
+      found.set(meta.entryPoint, {
+        code: texts.get(resolve(projectRoot, out)) ?? "",
+        exports: meta.exports,
+      });
+    }
+
+    return found;
+  } catch {
+    return null;
+  }
+}
+
+// What an ES module asks of another, as esbuild prints it
+const NAMED =
+  /^(import|export)\s+(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*"([^"]+)"/gm;
+const DEFAULT = /^import\s+([\w$]+)\s*(?:,\s*\{[^}]*\}\s*)?from\s*"([^"]+)"/gm;
+const STAR = /^export\s+\*\s+from\s*"([^"]+)"/gm;
+
+/**
+ * Whether each name an ES module imports or re-exports from another file of
+ * the graph is one Node finds there. Compiled on its own, a re-export of a
+ * type stays a name, the bundle knows it's none.
+ */
+function namesLink(
+  input: string,
+  inputs: Metafile["inputs"],
+  each: Map<string, Compiled>,
+  formatOf: (path: string) => "module" | "commonjs",
+  projectRoot: string,
+): boolean {
+  const own = each.get(input);
+
+  if (!own || formatOf(resolve(projectRoot, input)) !== "module") return true;
+
+  const targetOf = (from: string, spec: string) =>
+    inputs[from]?.imports.find(
+      (edge) => !edge.external && (edge.original ?? edge.path) === spec,
+    )?.path;
+  const exportsOf = (file: string, seen = new Set<string>()): Set<string> => {
+    const names = new Set<string>();
+    const compiled = each.get(file);
+
+    if (!compiled || seen.has(file)) return names;
+    seen.add(file);
+
+    for (const name of compiled.exports) names.add(name);
+
+    for (const [, spec] of compiled.code.matchAll(STAR)) {
+      const target = targetOf(file, spec);
+
+      if (target) for (const name of exportsOf(target, seen)) names.add(name);
+    }
+
+    return names;
+  };
+  const asked: Array<[string, string]> = [];
+
+  for (const [, , list, spec] of own.code.matchAll(NAMED)) {
+    for (const part of list.split(",")) {
+      const name = part.trim().split(/\s+as\s+/)[0];
+
+      if (name) asked.push([spec, name]);
+    }
+  }
+
+  for (const [, , spec] of own.code.matchAll(DEFAULT)) {
+    asked.push([spec, "default"]);
+  }
+
+  return asked.every(([spec, name]) => {
+    const target = targetOf(input, spec);
+
+    // A package, or what isn't compiled here, Node finds as it is
+    if (
+      !target ||
+      !each.has(target) ||
+      formatOf(resolve(projectRoot, target)) !== "module"
+    ) {
+      return true;
+    }
+
+    return exportsOf(target).has(name);
+  });
 }
 
 /**
