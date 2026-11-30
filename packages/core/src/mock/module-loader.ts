@@ -99,6 +99,13 @@ export function noteLoads(on: boolean): string[] {
 
 // Files Node loaded as CommonJS
 const commonJs = new Set<string>();
+// Project files Node loaded while a runtime mock was on
+const underMocks = new Set<string>();
+
+/** Whether Node loaded `path` while a doMock or mock.fs was on. */
+export function loadedUnderMocks(path: string): boolean {
+  return underMocks.has(path);
+}
 
 /** Whether Node loaded `path` as CommonJS. */
 export function loadedAsCommonJs(path: string): boolean {
@@ -450,6 +457,17 @@ function tsFormat(url: string): "module" | "commonjs" | null {
 
 export const load: LoadHookSync = (url, context, nextLoad) => {
   if (!url.startsWith(MOCK_URL_PREFIX)) {
+    // Loaded while a test's doMock or mock.fs is on, its imports are the
+    // mocks for good: Node keeps a module by its URL
+    if (
+      registrations.size > 0 &&
+      url.startsWith("file:") &&
+      !url.includes("/node_modules/") &&
+      !url.startsWith(OWN)
+    ) {
+      underMocks.add(fileURLToPath(url.replace(/[?#].*$/, "")));
+    }
+
     const ts = tsFormat(url);
     const loaded = nextLoad(
       url,

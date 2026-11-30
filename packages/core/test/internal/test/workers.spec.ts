@@ -1006,6 +1006,49 @@ console.log(JSON.stringify(files.map((f) => f.split("/").pop()).sort()));`,
     expect(JSON.parse(stdout)).toEqual(["plain.ts", "setup.ts"]);
   });
 
+  it("doesn't share an import() target Node loaded under another file's mock.fs", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/lazy-mock-fs");
+    const config = join(dir, "unrift.config.ts");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(
+      config,
+      `export default { testDir: "test", matchers: ["./setup.ts"] };\n`,
+    );
+    // First loaded during a.spec.ts, its node:fs is the fake one for good
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `import { beforeEach } from "@unrift/core";\nbeforeEach(async () => {\n  await import("./fixtures.ts");\n});\n`,
+    );
+    writeFileSync(
+      join(dir, "fixtures.ts"),
+      `import { existsSync } from "node:fs";\nexport const has = (p: string) => existsSync(p);\n`,
+    );
+    writeFileSync(
+      join(dir, "test/a.spec.ts"),
+      `import { it, expect, mock, beforeAll, afterAll } from "@unrift/core";\nlet fs: { restore(): void };\nbeforeAll(() => {\n  fs = mock.fs({ "/fake/x": "1" });\n});\nafterAll(() => fs.restore());\nit("a", async () => {\n  expect((await import("node:fs")).existsSync("/fake/x")).toBe(true);\n});\n`,
+    );
+    // Mocks nothing, it gets the real one
+    writeFileSync(
+      join(dir, "test/b.spec.ts"),
+      `import { it, expect } from "@unrift/core";\nimport { has } from "../fixtures.ts";\nit("b", () => expect(has(${JSON.stringify(config)})).toBe(true));\n`,
+    );
+
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [resolve(process.cwd(), "bin/unrift.mjs"), "--config", config, "--json"],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...process.env, CI: "" },
+        timeout: 20_000,
+      },
+    );
+
+    expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
+  });
+
   it("bundles an import() target that re-exports a type", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/type-export");
 

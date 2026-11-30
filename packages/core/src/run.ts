@@ -49,6 +49,7 @@ import { runInWorkers } from "./workers.js";
 import { registerModuleLoader } from "./mock/register-loader.js";
 import {
   loadedAsCommonJs,
+  loadedUnderMocks,
   noteLoads,
   takeLoads,
   setMatcherCopy,
@@ -456,11 +457,14 @@ export async function startRun(
           }
         }
 
+        // Not one Node loaded under another file's doMock or mock.fs: it
+        // keeps those mocks, the test gets its own
+        const shareable = [...sharedFiles].filter((f) => !loadedUnderMocks(f));
         const built = await toImportUrl(file, "bundle-test", {
           coverage: !!coverage,
-          shared: [...sharedFiles],
+          shared: shareable,
           lazy: lazyFiles,
-          sharedCommonJs: [...sharedFiles].filter(
+          sharedCommonJs: shareable.filter(
             // Not loaded yet, an import() a hook runs later say: like Node
             // will load it
             (f) => loadedAsCommonJs(f) || commonJsFile(f),
