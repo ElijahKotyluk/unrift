@@ -468,14 +468,14 @@ export async function importGraph(
         found.add(input);
 
         for (const edge of inputs[input].imports) {
+          // Imports only: a mock doesn't take a require()
+          if (
+            edge.kind !== "import-statement" &&
+            edge.kind !== "dynamic-import"
+          )
+            continue;
           if (edge.external) named.add(`${EXTERNAL}${edge.path}`);
-          else if (
-            edge.kind === "import-statement" ||
-            edge.kind === "require-call" ||
-            edge.kind === "dynamic-import"
-          ) {
-            walk(edge.path);
-          }
+          else walk(edge.path);
         }
       };
 
@@ -668,6 +668,17 @@ function reachMap(lazy: Array<[string, string[]]>): Map<string, string[]> {
   return map;
 }
 
+/** Whether a test file may call mock.module, like moduleMockCalls looks. */
+function mightMock(filePath: string, mode: Mode): boolean {
+  if (mode !== "bundle-test") return false;
+
+  try {
+    return readFileSync(filePath, "utf8").includes("mock");
+  } catch {
+    return true;
+  }
+}
+
 /** Short, for the cache key: what each file shared through import() reaches. */
 function reachKey(lazy: Array<[string, string[]]>): string {
   if (lazy.length === 0) return "";
@@ -722,12 +733,8 @@ function sharedPlugin(
               ...found.flatMap((r) =>
                 r.errors.length > 0 || r.external ? [] : [safeRealpath(r.path)],
               ),
-              // A package or built-in, by its name, with node: or without
-              ...mocked.flatMap((spec) => {
-                const bare = spec.replace(/^node:/, "");
-
-                return [`${EXTERNAL}${bare}`, `${EXTERNAL}node:${bare}`];
-              }),
+              // A package or built-in by its name, as the mock plugin takes it
+              ...mocked.map((spec) => `${EXTERNAL}${spec}`),
             ]),
         ));
 
@@ -792,7 +799,8 @@ export async function toImportUrl(
   const shared = (options.shared ?? []).filter((f) => f !== filePath);
   const sharedCommonJs = options.sharedCommonJs ?? [];
   const lazy = options.lazy ?? [];
-  const key: CacheKey = `${mode}:${coverage ? "cov" : ""}:${shared.join("\0")}:${sharedCommonJs.join("\0")}:${reachKey(lazy)}:${filePath}`;
+  // Only a test that mocks bundles by what they reach
+  const key: CacheKey = `${mode}:${coverage ? "cov" : ""}:${shared.join("\0")}:${sharedCommonJs.join("\0")}:${mightMock(filePath, mode) ? reachKey(lazy) : ""}:${filePath}`;
 
   usedIn.set(key, generation);
 
