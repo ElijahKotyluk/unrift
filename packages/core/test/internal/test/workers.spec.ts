@@ -876,6 +876,16 @@ for (let i = 0; i < 2; i++) {
       join(dir, "helper-lazy.cjs"),
       `exports.load = () => import("./b");\n`,
     );
+    // TypeScript compiled to CommonJS keeps an import() an import(): a
+    // property Node's lexer can't see, only the bundle gives it
+    writeFileSync(
+      join(dir, "b-obj.cjs"),
+      `const o = {};\no.x = 1;\nmodule.exports = o;\n`,
+    );
+    writeFileSync(
+      join(dir, "lazy-cts.cts"),
+      `exports.f = () => import("./b-obj.cjs");\n`,
+    );
     // A typed binding of its own require, shared
     writeFileSync(
       join(dir, "typed-require.ts"),
@@ -892,11 +902,11 @@ for (let i = 0; i < 2; i++) {
     );
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nexport const more = () => [import("./esm-dir.ts"), import("./plain.js"), import("./outer.ts"), import("./paths.ts"), import("./declared.ts"), import("./global-dir.ts"), import("./local-require.ts"), import("./lazy-legacy.ts"), import("./helper-lazy.cjs")];\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (await import("./dir-state.ts")).ds.n++;\n  (await import("./typed-require.ts")).tr.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport { a } from "./cycle-a.ts";\nexport const load = () => import("./fixtures.ts");\nexport const helpers = () => import("./helpers.ts");\nexport const more = () => [import("./esm-dir.ts"), import("./plain.js"), import("./outer.ts"), import("./paths.ts"), import("./declared.ts"), import("./global-dir.ts"), import("./local-require.ts"), import("./lazy-legacy.ts"), import("./helper-lazy.cjs"), import("./lazy-cts.cts")];\nbeforeEach(async () => {\n  const { state } = await import("./state.ts");\n  state.n++;\n  (await import("./dir-state.ts")).ds.n++;\n  (await import("./typed-require.ts")).tr.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, a];\n});\n`,
     );
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nimport { ds } from "../dir-state.ts";\nimport { where } from "../esm-dir.ts";\nimport { p } from "../plain.js";\nimport { later } from "../outer.ts";\nimport { where as resolvePath } from "../paths.ts";\nimport { found } from "../declared.ts";\nimport { gd } from "../global-dir.ts";\nimport { lr } from "../local-require.ts";\nimport { lh } from "../lazy-legacy.ts";\nimport { load } from "../helper-lazy.cjs";\nimport { tr } from "../typed-require.ts";\nit("a", () => expect([state.n, ds.n, tr.n, state.kind, state.label, fixture, h, where, p]).toEqual([1, 1, 1, "a", "l", "u", "m", true, "d"]));\nit("lazy", async () => expect([await later(), typeof resolvePath(), typeof found(), gd(), lr(), lh(), (await load()).v]).toEqual(["u", "string", "string", true, "function", "h", 1]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, 1]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nimport { fixture } from "../fixtures.ts";\nimport { h } from "../helpers.ts";\nimport { ds } from "../dir-state.ts";\nimport { where } from "../esm-dir.ts";\nimport { p } from "../plain.js";\nimport { later } from "../outer.ts";\nimport { where as resolvePath } from "../paths.ts";\nimport { found } from "../declared.ts";\nimport { gd } from "../global-dir.ts";\nimport { lr } from "../local-require.ts";\nimport { lh } from "../lazy-legacy.ts";\nimport { load } from "../helper-lazy.cjs";\nimport { f as ctsF } from "../lazy-cts.cts";\nimport { tr } from "../typed-require.ts";\nit("a", () => expect([state.n, ds.n, tr.n, state.kind, state.label, fixture, h, where, p]).toEqual([1, 1, 1, "a", "l", "u", "m", true, "d"]));\nit("lazy", async () => expect([await later(), typeof resolvePath(), typeof found(), gd(), lr(), lh(), (await load()).v, (await ctsF()).x]).toEqual(["u", "string", "string", true, "function", "h", 1, 1]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, 1]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {
