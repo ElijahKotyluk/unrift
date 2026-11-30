@@ -1306,6 +1306,13 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       return "missing";
     }
   };
+  const isFolder = (path: string) => {
+    try {
+      return statSync(path).isDirectory();
+    } catch {
+      return false;
+    }
+  };
   // The files in the test dir, what the last run used and `also`. Only
   // what's older than `before`, if given: after the first run, which started
   // before the watchers, what changed during it isn't known yet.
@@ -1357,6 +1364,10 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
           continue;
         }
+
+        // Not through a link to a folder, like the watcher. Its stamp would
+        // be the folder's, which a file made and removed in it changes
+        if (entry.isSymbolicLink() && isFolder(path)) continue;
 
         add(path);
       }
@@ -1575,6 +1586,14 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
         testDir = next.testDir;
         stop = watchRecursive(testDir, rerun);
         moved = true;
+
+        // What the run found there is known now. One saved since it started
+        // isn't, so a recheck looks at it
+        for (const path of changedUnder(testDir, 0)) {
+          if (!known.has(resolve(path)) && !modifiedSince(path, runStart)) {
+            known.set(resolve(path), stampOf(path));
+          }
+        }
       }
     } catch (err) {
       // A config that doesn't load, keep watching so the next save can fix it

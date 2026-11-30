@@ -279,9 +279,7 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
         join(ws.dir, "test/moved.spec.ts"),
       );
       expect(await w.waitFor(() => w.reruns() === 8)).toBe(true);
-      expect(await w.waitFor(() => w.out.text.includes("moved in"))).toBe(
-        true,
-      );
+      expect(await w.waitFor(() => w.out.text.includes("moved in"))).toBe(true);
     } finally {
       w.kill();
     }
@@ -812,19 +810,22 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
   it("doesn't loop on a link to a folder in the test dir", async () => {
     const ws = workspace("folder-link", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,
-      "test/sub/b.spec.ts": `import { it, expect } from "@unrift/core";\nit("b", () => expect(1).toMatchSnapshot());\n`,
+      // A file made and removed in the folder changes the folder's time
+      "test/sub/b.spec.ts": `import { it, expect } from "@unrift/core";\nimport { rmSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nit("b", () => {\n  const tmp = join(process.env.SUB!, "tmp.json");\n  writeFileSync(tmp, "{}");\n  rmSync(tmp);\n  expect(1).toMatchSnapshot();\n});\n`,
     });
+
+    const env = { SUB: join(ws.dir, "test/sub") };
 
     symlinkSync(join(ws.dir, "test/sub"), join(ws.dir, "test/alias"));
     // Its snapshot written already, the link leads to it
-    const first = watch(ws.dir);
+    const first = watchWith(env, ws.dir);
 
-    expect(await first.waitFor(() => first.out.text.includes("for changes"))).toBe(
-      true,
-    );
+    expect(
+      await first.waitFor(() => first.out.text.includes("for changes")),
+    ).toBe(true);
     first.kill();
 
-    const w = watch(ws.dir);
+    const w = watchWith(env, ws.dir);
 
     try {
       expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
@@ -832,6 +833,37 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
       );
       await sleep(2000);
       expect(w.reruns()).toBe(0);
+
+      // Saved, it reruns once
+      ws.write(
+        "test/sub/b.spec.ts",
+        readFileSync(join(ws.dir, "test/sub/b.spec.ts"), "utf8"),
+      );
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2000);
+      expect(w.reruns()).toBe(1);
+    } finally {
+      w.kill();
+    }
+  });
+
+  it("doesn't rerun for the tests already in a test dir it moved to", async () => {
+    const ws = workspace("moved-full", {
+      "settings.ts": `export const testDir = "test";\n`,
+      "unrift.config.ts": `import { testDir } from "./settings";\nexport default { testDir };\n`,
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+      "other/b.spec.ts": `import { it } from "@unrift/core";\nit("b", () => {});\n`,
+    });
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      ws.write("settings.ts", `export const testDir = "other";\n`);
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2000);
+      expect(w.reruns()).toBe(1);
     } finally {
       w.kill();
     }
@@ -855,9 +887,9 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
         join(ws.dir, "staging/m.spec.ts"),
         join(ws.dir, "test/m.spec.ts"),
       );
-      expect(
-        await w.waitFor(() => w.out.text.includes("moved in first")),
-      ).toBe(true);
+      expect(await w.waitFor(() => w.out.text.includes("moved in first"))).toBe(
+        true,
+      );
     } finally {
       w.kill();
     }
