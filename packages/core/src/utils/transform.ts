@@ -728,7 +728,7 @@ export async function toImportUrl(
   const shared = (options.shared ?? []).filter((f) => f !== filePath);
   const sharedCommonJs = options.sharedCommonJs ?? [];
   const lazy = options.lazy ?? [];
-  const key: CacheKey = `${mode}:${coverage ? "cov" : ""}:${shared.join("\0")}:${sharedCommonJs.join("\0")}:${lazy.map(([f]) => f).join("\0")}:${filePath}`;
+  const key: CacheKey = `${mode}:${coverage ? "cov" : ""}:${shared.join("\0")}:${sharedCommonJs.join("\0")}:${lazy.map(([f, all]) => `${f}=${all.join(",")}`).join("\0")}:${filePath}`;
 
   usedIn.set(key, generation);
 

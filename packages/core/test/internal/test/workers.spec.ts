@@ -809,6 +809,49 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 3]);
   });
 
+  it("mocks what an import() target newly imports on a second run", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/lazy-mock-again");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    // Shared by the hook's own import, its import() target gets to it later
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `import { beforeEach } from "@unrift/core";\nimport { name } from "./db.ts";\nbeforeEach(async () => {\n  void name;\n  await import("./fixtures.ts");\n});\n`,
+    );
+    writeFileSync(join(dir, "db.ts"), `export const name = () => "real";\n`);
+    writeFileSync(
+      join(dir, "fixtures.ts"),
+      `import { other } from "./helper.ts";\nexport const who = () => other();\n`,
+    );
+    writeFileSync(
+      join(dir, "helper.ts"),
+      `export const other = () => "plain";\n`,
+    );
+    writeFileSync(
+      join(dir, "test/a.spec.ts"),
+      `import { it, expect, mock } from "@unrift/core";\nimport { who } from "../fixtures.ts";\nmock.module("../db.ts", () => ({ name: () => "mocked" }));\nit("a", () => expect(["plain", "mocked"]).toContain(who()));\n`,
+    );
+
+    const twice = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { runEngine } from ${JSON.stringify(resolve(process.cwd(), "dist/esm/index.js"))};
+import { writeFileSync } from "node:fs";
+const dir = ${JSON.stringify(dir)};
+const run = async () => (await runEngine({ files: [dir + "/test/a.spec.ts"], matchers: [dir + "/setup.ts"] })).results.map((r) => r.status).join();
+console.log(await run());
+writeFileSync(dir + "/helper.ts", 'import { name } from "./db.ts";\\nexport const other = () => name();\\n');
+console.log(await run());`,
+      ],
+      { encoding: "utf8", cwd: dir, timeout: 20_000 },
+    );
+
+    expect(twice.stdout.trim().split("\n")).toEqual(["pass", "pass"]);
+  });
+
   it("shares what a matchers hook imports with import() with the test, TypeScript compiled", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/lazy");
 
