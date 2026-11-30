@@ -24,7 +24,6 @@ import {
   isSharedCode,
   toImportUrl,
 } from "./utils/transform.js";
-import { moduleFormat } from "./utils/moduleFormat.js";
 import { takeWrites } from "./utils/ownWrites.js";
 import { assertValidRetries } from "./utils/helpers.js";
 import {
@@ -49,7 +48,6 @@ import { runInWorkers } from "./workers.js";
 import { registerModuleLoader } from "./mock/register-loader.js";
 import {
   loadedAsCommonJs,
-  loadedUnderMocks,
   noteLoads,
   takeLoads,
   setMatcherCopy,
@@ -346,27 +344,19 @@ export async function startRun(
   // loads does, like in Jest and Vitest.
   // Grows with what Node loads when it imports them, like an awaited
   // import() at their top level
-  // One graph of them all: a file one imports is shared, whatever another
-  // reaches it by
-  const graph = await importGraph(
-    matcherFiles.filter((f) => !f.includes(`${sep}node_modules${sep}`)),
-    matcherFiles,
-  );
-  const sharedFiles = new Set([...matcherFiles, ...graph.files]);
-  const lazyFiles = graph.lazy;
+  const sharedFiles = new Set([
+    ...matcherFiles,
+    ...(
+      await Promise.all(
+        matchers.flatMap((m) =>
+          m.file && !m.file.includes(`${sep}node_modules${sep}`)
+            ? [importGraph(m.file)]
+            : [],
+        ),
+      )
+    ).flat(),
+  ]);
   const matcherUrls = new Set(matchers.map((m) => m.url));
-  // Once a run, a shared file's kind doesn't change during it
-  const formats = new Map<string, boolean>();
-  const commonJsFile = (file: string) => {
-    let commonJs = formats.get(file);
-
-    if (commonJs === undefined) {
-      commonJs = moduleFormat(file) === "commonjs";
-      formats.set(file, commonJs);
-    }
-
-    return commonJs;
-  };
 
   // Watched like a test's imports
   addBundledFiles({
@@ -457,17 +447,11 @@ export async function startRun(
           }
         }
 
-        // Not one Node loaded under another file's doMock or mock.fs: it
-        // keeps those mocks, the test gets its own
-        const shareable = [...sharedFiles].filter((f) => !loadedUnderMocks(f));
         const built = await toImportUrl(file, "bundle-test", {
           coverage: !!coverage,
-          shared: shareable,
-          lazy: lazyFiles,
-          sharedCommonJs: shareable.filter(
-            // Not loaded yet, an import() a hook runs later say: like Node
-            // will load it
-            (f) => loadedAsCommonJs(f) || commonJsFile(f),
+          shared: [...sharedFiles],
+          sharedCommonJs: [...sharedFiles].filter(
+            (f) => loadedAsCommonJs(f) || /\.c(j|t)s$/.test(f),
           ),
         });
         const url = freshImportUrl(built);
