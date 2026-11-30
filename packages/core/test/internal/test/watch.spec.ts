@@ -577,7 +577,7 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
-  it("doesn't rerun for a test's temp file while a build fails", async () => {
+  it("doesn't rerun for a test's temp file or a dot folder while a build fails", async () => {
     const ws = workspace("fallback-temp", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,
       "test/broken.spec.ts": `import { it } from "@unrift/core";\nit("broken", () => {\n`,
@@ -598,6 +598,11 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
 
       writeFileSync(broken, readFileSync(broken, "utf8") + "\n");
       expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2500);
+      expect(w.reruns()).toBe(1);
+
+      // Nor for a dot folder's file next to the config, a tool's cache say
+      ws.write(".cache/x.js", "export {};\n");
       await sleep(2500);
       expect(w.reruns()).toBe(1);
     } finally {

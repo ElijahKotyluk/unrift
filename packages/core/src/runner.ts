@@ -1400,10 +1400,10 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // the test dir only once a run saw it, a fixture a test reads say. One a
   // test makes and removes was never seen. While a build fails, what it
   // uses isn't known, anything under the config's folder is part of it.
-  // In a dot folder or node_modules of the test dir, which the watcher
-  // skips. A dot file like .env is fine.
-  const isHidden = (path: string) => {
-    const rel = relative(resolve(testDir), resolve(path));
+  // In a dot folder or node_modules of the test dir, or of the config's
+  // folder, which the watchers skip. A dot file like .env is fine.
+  const isHidden = (path: string, dir = testDir) => {
+    const rel = relative(resolve(dir), resolve(path));
 
     if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
 
@@ -1459,7 +1459,10 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       [...known.keys()].some((path) => path.startsWith(full + sep)) ||
       // There when the run started, or there now: one a test made and
       // removed isn't
-      (stopFallback !== null && isSubpath(full, configDir) && existsSync(full))
+      (stopFallback !== null &&
+        isSubpath(full, configDir) &&
+        !isHidden(full, configDir) &&
+        existsSync(full))
     );
   };
   // Like Jest, one as the last run started with is stale: an event that
