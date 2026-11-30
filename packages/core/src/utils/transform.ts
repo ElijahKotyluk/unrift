@@ -437,15 +437,25 @@ export async function importGraph(
   // One that imports a matchers module back would keep the first test
   // file's copy of it, bundled it gets each file's
   const own = new Set([...entries, ...matchers].map((f) => safeRealpath(f)));
-  // A package a matchers module is in, imported by its name. Any of it
-  // counts: it may lead to the module. Not the project's own.
-  const ownPackages = new Set(
+  // A package a matchers module is in, imported by its name: any of it
+  // counts, it may lead to the module. Not from inside it, that's the
+  // package naming itself.
+  const ownPackages = new Map(
     matchers.flatMap((f) => {
-      const found = packageOf(f);
+      const found = packageOf(safeRealpath(f));
 
-      return found && found.dir !== projectRoot ? [found.name] : [];
+      return found ? [[found.name, found.dir] as [string, string]] : [];
     }),
   );
+  const reachesOwnPackage = (target: string, names: Set<string>) => {
+    const at = safeRealpath(resolve(projectRoot, target));
+
+    return [...names].some((spec) => {
+      const dir = ownPackages.get(packageNamed(spec));
+
+      return dir !== undefined && !at.startsWith(dir + sep);
+    });
+  };
 
   try {
     // All of them in one: what one imports, another's import() gets shared
@@ -616,7 +626,7 @@ export async function importGraph(
         ![...all].some((input) =>
           own.has(safeRealpath(resolve(projectRoot, input))),
         ) &&
-        ![...named].some((spec) => ownPackages.has(packageNamed(spec))) &&
+        !reachesOwnPackage(target, named) &&
         fresh.every(importsLoad) &&
         fresh.every(loadsInNode) &&
         fresh.every(linksInNode)

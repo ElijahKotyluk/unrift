@@ -785,7 +785,7 @@ for (let i = 0; i < 2; i++) {
       `import { name } from "./db.ts";\nexport const store = { items: [] as string[], name };\n`,
     );
     writeFileSync(join(dir, "db.ts"), `export const name = () => "real";\n`);
-    // Mocked, store.ts is still the one b-setup.ts seeds
+    // Mocked, store.ts is still the one setup.ts seeds
     writeFileSync(
       join(dir, "test/a.spec.ts"),
       `import { it, expect, mock } from "@unrift/core";\nimport { store } from "../store.ts";\nimport { counter } from "../counter.ts";\nmock.module("../db.ts", () => ({ name: () => "mocked" }));\nit("a", () => expect([store.items, counter.n]).toEqual([["seed"], 1]));\n`,
@@ -856,13 +856,14 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 1]);
   });
 
-  it("bundles an import() target that imports a matchers package by its name", () => {
+  it("bundles an import() target that imports a matchers package by its name, listed first", () => {
     // Not under the test dir: its link to this package would lead back in
     const dir = join(tmpdir(), `unrift-pkg-back-${process.pid}`);
 
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(join(dir, "test"), { recursive: true });
-    mkdirSync(join(dir, "node_modules/pkg-matchers"), { recursive: true });
+    // A workspace package, linked in: its real path isn't in node_modules
+    mkdirSync(join(dir, "packages/pkg-matchers"), { recursive: true });
     mkdirSync(join(dir, "node_modules/@unrift"), { recursive: true });
     // A project of its own, its bundles find its packages
     writeFileSync(
@@ -870,12 +871,16 @@ for (let i = 0; i < 2; i++) {
       `{ "name": "pkg-back", "type": "module" }\n`,
     );
     symlinkSync(process.cwd(), join(dir, "node_modules/@unrift/core"));
+    symlinkSync(
+      join(dir, "packages/pkg-matchers"),
+      join(dir, "node_modules/pkg-matchers"),
+    );
     writeFileSync(
-      join(dir, "node_modules/pkg-matchers/package.json"),
+      join(dir, "packages/pkg-matchers/package.json"),
       `{ "name": "pkg-matchers", "type": "module", "exports": "./index.js" }\n`,
     );
     writeFileSync(
-      join(dir, "node_modules/pkg-matchers/index.js"),
+      join(dir, "packages/pkg-matchers/index.js"),
       `export const db = [];\n`,
     );
     writeFileSync(
