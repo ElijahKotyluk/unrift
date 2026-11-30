@@ -349,6 +349,19 @@ export type TransformOptions = {
   shared?: string[];
   /** The shared files Node loads as CommonJS. */
   sharedCommonJs?: string[];
+  /**
+   * Shared files only an import() Node hasn't run yet reaches, with all
+   * they reach. Bundled for a test that mocks one of them, so it gets the
+   * mock, like a module Vitest hasn't loaded yet.
+   */
+  lazy?: Array<[string, string[]]>;
+};
+
+/** What importGraph() finds. */
+export type ImportGraph = {
+  files: string[];
+  /** Each file only an import() reaches, with all it reaches */
+  lazy: Array<[string, string[]]>;
 };
 
 // Code Node loads itself. A JSON import needs an attribute a bundle can't
@@ -369,7 +382,7 @@ export function isSharedCode(path: string): boolean {
 export async function importGraph(
   file: string,
   matchers: string[] = [],
-): Promise<string[]> {
+): Promise<ImportGraph> {
   const projectRoot = findProjectRoot(dirname(file));
 
   try {
@@ -433,6 +446,8 @@ export async function importGraph(
       }
     };
 
+    const reaches = new Map<string, string[]>();
+
     // Each import() target with all it reaches, if Node loads all of it
     for (const target of new Set(lazy)) {
       const all = new Set<string>();
@@ -447,15 +462,29 @@ export async function importGraph(
         ) &&
         fresh.every((input) => nodeLoads(input, inputs, projectRoot))
       ) {
-        for (const input of fresh) seen.add(input);
+        const paths = [...all].map((input) => resolve(projectRoot, input));
+
+        for (const input of fresh) {
+          seen.add(input);
+          reaches.set(resolve(projectRoot, input), paths);
+        }
       }
     }
 
-    return [...seen]
+    const files = [...seen]
       .map((input) => resolve(projectRoot, input))
       .filter((path) => CODE.test(path) && existsSync(path));
+
+    return {
+      files,
+      lazy: files.flatMap((f) => {
+        const all = reaches.get(f);
+
+        return all ? [[f, all] as [string, string[]]] : [];
+      }),
+    };
   } catch {
-    return [];
+    return { files: [], lazy: [] };
   }
 }
 
@@ -565,13 +594,43 @@ function isFile(path: string): boolean {
 
 const SHARED_CJS = "unrift-shared-cjs";
 
-function sharedPlugin(files: string[], commonJs: string[]): Plugin {
+function sharedPlugin(
+  testFile: string,
+  files: string[],
+  commonJs: string[],
+  lazy: Array<[string, string[]]>,
+  mocked: string[],
+): Plugin {
   const paths = new Set(files.flatMap((f) => [f, safeRealpath(f)]));
   const cjs = new Set(commonJs.flatMap((f) => [f, safeRealpath(f)]));
+  const reaches = new Map(
+    lazy.map(([f, all]) => [safeRealpath(f), all.map((a) => safeRealpath(a))]),
+  );
 
   return {
     name: "unrift-shared",
     setup(build) {
+      let mocks: Promise<Set<string>> | undefined;
+      // The files the test mocks, found from it like the mock plugin does
+      const mockedPaths = () =>
+        (mocks ??= Promise.all(
+          mocked.map((spec) =>
+            build.resolve(spec, {
+              kind: "import-statement",
+              resolveDir: dirname(testFile),
+              importer: testFile,
+              pluginData: { unriftSkip: true },
+            }),
+          ),
+        ).then(
+          (found) =>
+            new Set(
+              found.flatMap((r) =>
+                r.errors.length > 0 || r.external ? [] : [safeRealpath(r.path)],
+              ),
+            ),
+        ));
+
       // Every import, a path alias can lead to one too
       build.onResolve({ filter: /.*/ }, async (args) => {
         // The mock plugin's own lookups, and ours, use the same mark: each
@@ -596,6 +655,15 @@ function sharedPlugin(files: string[], commonJs: string[]): Plugin {
 
         if (found.errors.length > 0 || found.external || !paths.has(found.path))
           return undefined;
+
+        const all = reaches.get(safeRealpath(found.path));
+
+        if (all) {
+          const mine = await mockedPaths();
+
+          // Not loaded yet, it's the test's own with its mocks
+          if (all.some((f) => mine.has(f))) return undefined;
+        }
 
         // Imported by Node, the test would see Node's named and default
         // exports instead of the bundle's. Required, it's the same module.
@@ -623,7 +691,8 @@ export async function toImportUrl(
   const coverage = options.coverage ?? false;
   const shared = (options.shared ?? []).filter((f) => f !== filePath);
   const sharedCommonJs = options.sharedCommonJs ?? [];
-  const key: CacheKey = `${mode}:${coverage ? "cov" : ""}:${shared.join("\0")}:${sharedCommonJs.join("\0")}:${filePath}`;
+  const lazy = options.lazy ?? [];
+  const key: CacheKey = `${mode}:${coverage ? "cov" : ""}:${shared.join("\0")}:${sharedCommonJs.join("\0")}:${lazy.map(([f]) => f).join("\0")}:${filePath}`;
 
   usedIn.set(key, generation);
 
@@ -701,7 +770,19 @@ export async function toImportUrl(
               ),
             ]
           : []),
-        ...(shared.length > 0 ? [sharedPlugin(shared, sharedCommonJs)] : []),
+        ...(shared.length > 0
+          ? [
+              sharedPlugin(
+                filePath,
+                shared,
+                sharedCommonJs,
+                lazy,
+                mocks.calls.flatMap((c) =>
+                  c.kind === "module" ? [c.spec] : [],
+                ),
+              ),
+            ]
+          : []),
       ],
     });
 

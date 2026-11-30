@@ -49,6 +49,7 @@ import { runInWorkers } from "./workers.js";
 import { registerModuleLoader } from "./mock/register-loader.js";
 import {
   loadedAsCommonJs,
+  loadedByNode,
   noteLoads,
   takeLoads,
   setMatcherCopy,
@@ -345,18 +346,18 @@ export async function startRun(
   // loads does, like in Jest and Vitest.
   // Grows with what Node loads when it imports them, like an awaited
   // import() at their top level
+  const graphs = await Promise.all(
+    matchers.flatMap((m) =>
+      m.file && !m.file.includes(`${sep}node_modules${sep}`)
+        ? [importGraph(m.file, matcherFiles)]
+        : [],
+    ),
+  );
   const sharedFiles = new Set([
     ...matcherFiles,
-    ...(
-      await Promise.all(
-        matchers.flatMap((m) =>
-          m.file && !m.file.includes(`${sep}node_modules${sep}`)
-            ? [importGraph(m.file, matcherFiles)]
-            : [],
-        ),
-      )
-    ).flat(),
+    ...graphs.flatMap((g) => g.files),
   ]);
+  const lazyFiles = graphs.flatMap((g) => g.lazy);
   const matcherUrls = new Set(matchers.map((m) => m.url));
   // Once a run, a shared file's kind doesn't change during it
   const formats = new Map<string, boolean>();
@@ -463,6 +464,7 @@ export async function startRun(
         const built = await toImportUrl(file, "bundle-test", {
           coverage: !!coverage,
           shared: [...sharedFiles],
+          lazy: lazyFiles.filter(([f]) => !loadedByNode(f)),
           sharedCommonJs: [...sharedFiles].filter(
             // Not loaded yet, an import() a hook runs later say: like Node
             // will load it

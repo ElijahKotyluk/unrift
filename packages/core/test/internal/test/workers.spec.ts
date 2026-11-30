@@ -756,6 +756,53 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
   });
 
+  it("mocks what an import() target imports before Node loads it", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/lazy-mock");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(
+      join(dir, "unrift.config.ts"),
+      `export default { testDir: "test", matchers: ["./setup.ts"] };\n`,
+    );
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `import { beforeEach } from "@unrift/core";\nexport const seedLater = () => import("./fixtures.ts");\nbeforeEach(() => {});\n`,
+    );
+    writeFileSync(
+      join(dir, "fixtures.ts"),
+      `import { name } from "./db.ts";\nexport const who = () => name();\n`,
+    );
+    writeFileSync(join(dir, "db.ts"), `export const name = () => "real";\n`);
+    // Mocked, it gets the mock. Not, it gets the real one.
+    writeFileSync(
+      join(dir, "test/a.spec.ts"),
+      `import { it, expect, mock } from "@unrift/core";\nimport { who } from "../fixtures.ts";\nmock.module("../db.ts", () => ({ name: () => "mocked" }));\nit("a", () => expect(who()).toBe("mocked"));\n`,
+    );
+    writeFileSync(
+      join(dir, "test/b.spec.ts"),
+      `import { it, expect } from "@unrift/core";\nimport { who } from "../fixtures.ts";\nit("b", () => expect(who()).toBe("real"));\n`,
+    );
+
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [
+        resolve(process.cwd(), "bin/unrift.mjs"),
+        "--config",
+        join(dir, "unrift.config.ts"),
+        "--json",
+      ],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...process.env, CI: "" },
+        timeout: 20_000,
+      },
+    );
+
+    expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
+  });
+
   it("shares what a matchers hook imports with import() with the test, TypeScript compiled", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/lazy");
 
@@ -774,7 +821,10 @@ for (let i = 0; i < 2; i++) {
     writeFileSync(join(dir, "label.ts"), `export const label = "l";\n`);
     // An import only used as a type, without `import type`, and a decorator:
     // Node's type stripping keeps the one and can't run the other
-    writeFileSync(join(dir, "types.ts"), `export interface Shape { n: number }\n`);
+    writeFileSync(
+      join(dir, "types.ts"),
+      `export interface Shape { n: number }\n`,
+    );
     writeFileSync(
       join(dir, "state.ts"),
       `import { Kind } from "./lib/kind";\nimport { label } from "./label.js";\nimport { Shape } from "./types.ts";\nconst tag = (c: unknown) => c;\n@tag class Box {}\nvoid Box;\nexport const state: Shape & { kind: Kind; label: string } = { n: 0, kind: Kind.A, label };\n`,
@@ -809,7 +859,10 @@ for (let i = 0; i < 2; i++) {
     // A folder by its package.json main, only the bundle finds that: an
     // import() of it, never run, isn't shared
     mkdirSync(join(dir, "pkgdir"));
-    writeFileSync(join(dir, "pkgdir/package.json"), `{ "main": "./main.ts" }\n`);
+    writeFileSync(
+      join(dir, "pkgdir/package.json"),
+      `{ "main": "./main.ts" }\n`,
+    );
     writeFileSync(join(dir, "pkgdir/main.ts"), `export const v = "m";\n`);
     writeFileSync(
       join(dir, "helpers.ts"),
@@ -1064,6 +1117,50 @@ for (let i = 0; i < 2; i++) {
     );
 
     expect(twice.stdout.trim().split("\n")).toEqual(["0", "0"]);
+  });
+
+  it("compiles TypeScript Node loads again for what changed around it", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/compile-again");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(join(dir, "base.json"), `{ "compilerOptions": {} }\n`);
+    writeFileSync(join(dir, "tsconfig.json"), `{ "extends": "./base.json" }\n`);
+    writeFileSync(join(dir, "kind.ts"), `export const name = "kind";\n`);
+    // Unchanged itself, what it requires moves and its tsconfig's base changes
+    writeFileSync(
+      join(dir, "req.cts"),
+      `exports.name = () => require("./kind").name;\nexports.strict = () => (function (this: unknown) { return this === undefined; })();\n`,
+    );
+    writeFileSync(
+      join(dir, "test/a.spec.mjs"),
+      `import { it } from "@unrift/core";\nimport req from "../req.cts";\nit("a", () => console.log(req.name(), req.strict()));\n`,
+    );
+
+    const twice = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { runEngine } from ${JSON.stringify(resolve(process.cwd(), "dist/esm/index.js"))};
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+const dir = ${JSON.stringify(dir)};
+const run = async () => (await runEngine({ files: [dir + "/test/a.spec.mjs"] })).results.map((r) => r.status);
+console.error(await run());
+mkdirSync(dir + "/kind");
+renameSync(dir + "/kind.ts", dir + "/kind/index.ts");
+console.error(await run());
+writeFileSync(dir + "/base.json", '{ "compilerOptions": { "alwaysStrict": true } }');
+console.error(await run());`,
+      ],
+      { encoding: "utf8", cwd: dir, timeout: 20_000 },
+    );
+
+    expect(twice.stdout.match(/kind (true|false)/g)).toEqual([
+      "kind false",
+      "kind false",
+      "kind true",
+    ]);
   });
 
   it("runs the top level's beforeAll and afterAll around each file with a test to run", () => {

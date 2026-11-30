@@ -10,10 +10,10 @@
 
 import { buildSync } from "esbuild";
 import { createHash } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import type { LoadHookSync, ResolveHookSync } from "node:module";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   lineStarts,
@@ -106,6 +106,13 @@ export function loadedAsCommonJs(path: string): boolean {
 
 // Project files Node loaded since the last take, for watch mode
 let used = new Set<string>();
+// Every project file Node loaded, by URL
+const everLoaded = new Set<string>();
+
+/** Whether Node loaded `path` already. */
+export function loadedByNode(path: string): boolean {
+  return everLoaded.has(pathToFileURL(path).href);
+}
 
 /** The project files Node loaded since the last take. */
 export function takeLoads(): string[] {
@@ -125,6 +132,7 @@ function noteLoad(url: string) {
     const bare = url.replace(/[?#].*$/, "");
 
     used.add(bare);
+    everLoaded.add(bare);
     loading?.add(bare);
   }
 }
@@ -225,6 +233,41 @@ function tsconfigFor(path: string): string | undefined {
   }
 }
 
+/**
+ * When the tsconfig and the ones it extends by path last changed. One a
+ * package gives doesn't change.
+ */
+function tsconfigStamp(path: string, seen = new Set<string>()): string {
+  if (seen.has(path)) return "";
+  seen.add(path);
+
+  let text;
+
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return "missing";
+  }
+
+  const stamp = String(statSync(path).mtimeMs);
+  const field = /"extends"\s*:\s*(\[[^\]]*\]|"[^"]*")/.exec(text)?.[1] ?? "";
+  const bases = [...field.matchAll(/"([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((spec) => spec.startsWith("."));
+
+  return [
+    stamp,
+    ...bases.map((spec) => {
+      const base = join(dirname(path), spec);
+
+      return tsconfigStamp(
+        existsSync(base) || base.endsWith(".json") ? base : `${base}.json`,
+        seen,
+      );
+    }),
+  ].join(",");
+}
+
 // By source and format
 const compiled = new Map<string, string>();
 // What each file was last compiled to
@@ -250,10 +293,10 @@ function compile(
 ): string {
   const path = fileURLToPath(url.replace(/[?#].*$/, ""));
   const tsconfig = tsconfigFor(path);
-  // An edited tsconfig compiles it again
+  // An edited tsconfig compiles it again, or one it extends
   const key = createHash("sha256")
     .update(
-      `${path}\0${format}\0${tsconfig ? statSync(tsconfig).mtimeMs : ""}\0${source}`,
+      `${path}\0${format}\0${tsconfig ? tsconfigStamp(tsconfig) : ""}\0${source}`,
     )
     .digest("hex");
   let code = compiled.get(key);
@@ -302,10 +345,11 @@ function compile(
     }
 
     code = result.outputFiles[0].text;
-
-    if (format === "commonjs") code = requireByName(code, dirname(path));
     compiled.set(key, code);
   }
+
+  // Each time, it goes by the files there are now
+  if (format === "commonjs") code = requireByName(code, dirname(path));
 
   latest.set(path, code);
 
@@ -418,7 +462,13 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
       (loaded.format === "module-typescript" ||
         loaded.format === "commonjs-typescript")
     ) {
-      const source = String(loaded.source ?? "");
+      // Node takes a string, a Buffer or another view of bytes
+      const source =
+        typeof loaded.source === "string"
+          ? loaded.source
+          : loaded.source
+            ? new TextDecoder().decode(loaded.source)
+            : "";
       const format =
         loaded.format === "module-typescript" ? "module" : "commonjs";
 
