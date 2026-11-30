@@ -860,6 +860,35 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("reruns for a new link to a folder of tests, and when it's gone", async () => {
+    const ws = workspace("new-link", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+      "shared/s.spec.ts": `import { it } from "@unrift/core";\nit("linked in", () => {});\n`,
+    });
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      // Once the checks after the run are done, only its event says so
+      await sleep(1500);
+      symlinkSync(join(ws.dir, "shared"), join(ws.dir, "test/alias"));
+      expect(await w.waitFor(() => w.out.text.includes("linked in"))).toBe(
+        true,
+      );
+      expect(w.reruns()).toBe(1);
+
+      await w.waitFor(() => w.out.text.split("for changes").length === 3);
+      await sleep(1500);
+      rmSync(join(ws.dir, "test/alias"));
+      expect(await w.waitFor(() => w.reruns() === 2)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("doesn't rerun for the tests already in a test dir it moved to", async () => {
     const ws = workspace("moved-full", {
       "settings.ts": `export const testDir = "test";\n`,

@@ -10,17 +10,18 @@
 import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
-/** The path with links resolved, its folder's when it's gone. */
+/**
+ * The path with links resolved. Gone, by the nearest folder that's still
+ * there: a snapshot folder unrift removed with its last file, say.
+ */
 function realPath(path: string): string {
   try {
     // The native one, it's called for most paths watch mode looks at
     return realpathSync.native(path);
   } catch {
-    try {
-      return join(realpathSync.native(dirname(path)), basename(path));
-    } catch {
-      return path;
-    }
+    const parent = dirname(path);
+
+    return parent === path ? path : join(realPath(parent), basename(path));
   }
 }
 

@@ -1301,14 +1301,23 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     try {
       const st = statSync(path);
 
+      // A link to a folder by its own time and where it leads: the folder's
+      // time changes with what's made and removed in it
+      const own = lstatSync(path);
+
+      if (st.isDirectory() && own.isSymbolicLink()) {
+        return `${own.mtimeMs}:link:${realpathSync.native(path)}`;
+      }
+
       return `${st.mtimeMs}:${st.size}`;
     } catch {
       return "missing";
     }
   };
+  // Not a link to one, the run follows that one
   const isFolder = (path: string) => {
     try {
-      return statSync(path).isDirectory();
+      return lstatSync(path).isDirectory();
     } catch {
       return false;
     }
@@ -1325,8 +1334,7 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       const full = resolve(path);
       const stamp = stampOf(full);
 
-      // Not a folder, or a link to one, like the watcher. Its stamp would be
-      // the folder's, which a file made and removed in it changes
+      // Not a folder, like the watcher
       if (isEditorFile(full) || isFolder(full)) return;
 
       // Changed since: known, but like nothing it is now, so it's looked at.
@@ -1407,6 +1415,11 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     return (
       known.has(full) ||
       (isSubpath(full, testDir) && isTestFileName(basename(full))) ||
+      // A new link to a folder of tests, the run follows it. It's in the
+      // test dir, where it leads may not be.
+      (isSubpath(dirname(full), testDir) &&
+        stampOf(full).includes(":link:") &&
+        changedUnder(full, 0).some((f) => isTestFileName(basename(f)))) ||
       full.endsWith(".snap") ||
       basename(full) === "__snapshots__" ||
       wasUsed(full, usedFiles()) ||
