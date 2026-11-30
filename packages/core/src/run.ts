@@ -49,7 +49,6 @@ import { runInWorkers } from "./workers.js";
 import { registerModuleLoader } from "./mock/register-loader.js";
 import {
   loadedAsCommonJs,
-  loadedByNode,
   noteLoads,
   takeLoads,
   setMatcherCopy,
@@ -464,7 +463,7 @@ export async function startRun(
         const built = await toImportUrl(file, "bundle-test", {
           coverage: !!coverage,
           shared: [...sharedFiles],
-          lazy: lazyFiles.filter(([f]) => !loadedByNode(f)),
+          lazy: lazyFiles,
           sharedCommonJs: [...sharedFiles].filter(
             // Not loaded yet, an import() a hook runs later say: like Node
             // will load it

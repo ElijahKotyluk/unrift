@@ -7,7 +7,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -209,8 +208,8 @@ it("throws", () => {
     const cache = process.env.UNRIFT_CACHE_DIR;
 
     process.env.UNRIFT_CACHE_DIR = join(
-      tmpdir(),
-      "unrift-test",
+      ws.dir,
+      "cache",
       "node_modules",
       ".unrift",
     );

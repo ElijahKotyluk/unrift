@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import type { LoadHookSync, ResolveHookSync } from "node:module";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import {
   lineStarts,
@@ -106,13 +106,6 @@ export function loadedAsCommonJs(path: string): boolean {
 
 // Project files Node loaded since the last take, for watch mode
 let used = new Set<string>();
-// Every project file Node loaded, by URL
-const everLoaded = new Set<string>();
-
-/** Whether Node loaded `path` already. */
-export function loadedByNode(path: string): boolean {
-  return everLoaded.has(pathToFileURL(path).href);
-}
 
 /** The project files Node loaded since the last take. */
 export function takeLoads(): string[] {
@@ -132,7 +125,6 @@ function noteLoad(url: string) {
     const bare = url.replace(/[?#].*$/, "");
 
     used.add(bare);
-    everLoaded.add(bare);
     loading?.add(bare);
   }
 }

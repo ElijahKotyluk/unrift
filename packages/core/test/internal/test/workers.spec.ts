@@ -756,7 +756,7 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
   });
 
-  it("mocks what an import() target imports before Node loads it", () => {
+  it("mocks what an import() target imports, whatever ran before", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/lazy-mock");
 
     rmSync(dir, { recursive: true, force: true });
@@ -765,23 +765,29 @@ for (let i = 0; i < 2; i++) {
       join(dir, "unrift.config.ts"),
       `export default { testDir: "test", matchers: ["./setup.ts"] };\n`,
     );
+    // Node loads it before each test, before the files that mock
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nexport const seedLater = () => import("./fixtures.ts");\nbeforeEach(() => {});\n`,
+      `import { beforeEach } from "@unrift/core";\nbeforeEach(async () => {\n  (await import("./fixtures.ts")).bump();\n});\n`,
     );
     writeFileSync(
       join(dir, "fixtures.ts"),
-      `import { name } from "./db.ts";\nexport const who = () => name();\n`,
+      `import { hostname } from "node:os";\nimport { name } from "./db.ts";\nimport { state } from "./state.ts";\nexport const who = () => name();\nexport const host = () => hostname();\nexport const bump = () => state.n++;\n`,
     );
     writeFileSync(join(dir, "db.ts"), `export const name = () => "real";\n`);
-    // Mocked, it gets the mock. Not, it gets the real one.
+    writeFileSync(join(dir, "state.ts"), `export const state = { n: 0 };\n`);
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect, mock } from "@unrift/core";\nimport { who } from "../fixtures.ts";\nmock.module("../db.ts", () => ({ name: () => "mocked" }));\nit("a", () => expect(who()).toBe("mocked"));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { who } from "../fixtures.ts";\nit("a", () => expect(who()).toBe("real"));\n`,
     );
+    // Mocked, it gets the mock. What doesn't reach the mock is still shared.
     writeFileSync(
       join(dir, "test/b.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { who } from "../fixtures.ts";\nit("b", () => expect(who()).toBe("real"));\n`,
+      `import { it, expect, mock } from "@unrift/core";\nimport { who } from "../fixtures.ts";\nimport { state } from "../state.ts";\nmock.module("../db.ts", () => ({ name: () => "mocked" }));\nit("b", () => expect([who(), state.n > 0]).toEqual(["mocked", true]));\n`,
+    );
+    writeFileSync(
+      join(dir, "test/c.spec.ts"),
+      `import { it, expect, mock } from "@unrift/core";\nimport { host } from "../fixtures.ts";\nmock.module("node:os", () => ({ hostname: () => "mocked" }));\nit("c", () => expect(host()).toBe("mocked"));\n`,
     );
 
     const { status, stdout } = spawnSync(
@@ -800,7 +806,7 @@ for (let i = 0; i < 2; i++) {
       },
     );
 
-    expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
+    expect([status, JSON.parse(stdout).passed]).toEqual([0, 3]);
   });
 
   it("shares what a matchers hook imports with import() with the test, TypeScript compiled", () => {

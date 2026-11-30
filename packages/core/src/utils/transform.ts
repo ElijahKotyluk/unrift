@@ -350,9 +350,9 @@ export type TransformOptions = {
   /** The shared files Node loads as CommonJS. */
   sharedCommonJs?: string[];
   /**
-   * Shared files only an import() Node hasn't run yet reaches, with all
-   * they reach. Bundled for a test that mocks one of them, so it gets the
-   * mock, like a module Vitest hasn't loaded yet.
+   * Shared files only an import() reaches, with all each reaches. Bundled
+   * for a test that mocks one of those, so its mocks apply, whatever ran
+   * before it.
    */
   lazy?: Array<[string, string[]]>;
 };
@@ -447,6 +447,33 @@ export async function importGraph(
     };
 
     const reaches = new Map<string, string[]>();
+    // What one file reaches, a package or built-in by its name
+    const reachedFrom = (from: string) => {
+      const found = new Set<string>();
+      const named = new Set<string>();
+      const walk = (input: string) => {
+        if (found.has(input) || !inputs[input]) return;
+        found.add(input);
+
+        for (const edge of inputs[input].imports) {
+          if (edge.external) named.add(`${EXTERNAL}${edge.path}`);
+          else if (
+            edge.kind === "import-statement" ||
+            edge.kind === "require-call" ||
+            edge.kind === "dynamic-import"
+          ) {
+            walk(edge.path);
+          }
+        }
+      };
+
+      walk(from);
+
+      return [
+        ...[...found].map((input) => resolve(projectRoot, input)),
+        ...named,
+      ];
+    };
 
     // Each import() target with all it reaches, if Node loads all of it
     for (const target of new Set(lazy)) {
@@ -462,11 +489,9 @@ export async function importGraph(
         ) &&
         fresh.every((input) => nodeLoads(input, inputs, projectRoot))
       ) {
-        const paths = [...all].map((input) => resolve(projectRoot, input));
-
         for (const input of fresh) {
           seen.add(input);
-          reaches.set(resolve(projectRoot, input), paths);
+          reaches.set(resolve(projectRoot, input), reachedFrom(input));
         }
       }
     }
@@ -593,6 +618,8 @@ function isFile(path: string): boolean {
 }
 
 const SHARED_CJS = "unrift-shared-cjs";
+// A package or built-in an import() target reaches, by its name
+const EXTERNAL = "external:";
 
 function sharedPlugin(
   testFile: string,
@@ -604,7 +631,10 @@ function sharedPlugin(
   const paths = new Set(files.flatMap((f) => [f, safeRealpath(f)]));
   const cjs = new Set(commonJs.flatMap((f) => [f, safeRealpath(f)]));
   const reaches = new Map(
-    lazy.map(([f, all]) => [safeRealpath(f), all.map((a) => safeRealpath(a))]),
+    lazy.map(([f, all]) => [
+      safeRealpath(f),
+      all.map((a) => (a.startsWith(EXTERNAL) ? a : safeRealpath(a))),
+    ]),
   );
 
   return {
@@ -624,11 +654,17 @@ function sharedPlugin(
           ),
         ).then(
           (found) =>
-            new Set(
-              found.flatMap((r) =>
+            new Set([
+              ...found.flatMap((r) =>
                 r.errors.length > 0 || r.external ? [] : [safeRealpath(r.path)],
               ),
-            ),
+              // A package or built-in, by its name, with node: or without
+              ...mocked.flatMap((spec) => {
+                const bare = spec.replace(/^node:/, "");
+
+                return [`${EXTERNAL}${bare}`, `${EXTERNAL}node:${bare}`];
+              }),
+            ]),
         ));
 
       // Every import, a path alias can lead to one too
@@ -661,7 +697,7 @@ function sharedPlugin(
         if (all) {
           const mine = await mockedPaths();
 
-          // Not loaded yet, it's the test's own with its mocks
+          // The test's own then, with its mocks
           if (all.some((f) => mine.has(f))) return undefined;
         }
 
