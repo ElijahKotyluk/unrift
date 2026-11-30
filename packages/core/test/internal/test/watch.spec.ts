@@ -502,6 +502,35 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("reruns for a folder moved back with a file in it changed", async () => {
+    const ws = workspace("moved-back", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/sub/deep/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+      "test/sub/deep/b.spec.ts": `import { it } from "@unrift/core";\nit("b", () => {});\n`,
+    });
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      // Once the checks after the run are done, only its events say so
+      await sleep(1500);
+      // a.spec.ts as it was, so the folder looks known
+      renameSync(join(ws.dir, "test/sub"), join(ws.dir, "away"));
+      ws.write(
+        "away/deep/b.spec.ts",
+        `import { it } from "@unrift/core";\nit("b changed", () => {});\n`,
+      );
+      renameSync(join(ws.dir, "away"), join(ws.dir, "test/sub"));
+      expect(await w.waitFor(() => w.out.text.includes("b changed"))).toBe(
+        true,
+      );
+    } finally {
+      w.kill();
+    }
+  }, 15000);
+
   it("reruns for a fixture saved during the first run, and after", async () => {
     const ws = workspace("fixture-first", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,
@@ -858,7 +887,7 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     } finally {
       w.kill();
     }
-  });
+  }, 15000);
 
   it("reruns for a missing import made, and a fixture put back", async () => {
     const ws = workspace("put-back", {

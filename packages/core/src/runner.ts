@@ -1488,21 +1488,6 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
           continue;
         }
 
-        // A folder in it already known has its own watcher, a file in it is
-        // there as it was. A new one, moved in or back say, reported only by
-        // its name: what's in it is new.
-        if (
-          isDirectory(child) &&
-          [...known].some(
-            ([path, stamp]) =>
-              stamp !== "missing" &&
-              path.startsWith(child + sep) &&
-              unchanged(path),
-          )
-        ) {
-          continue;
-        }
-
         // One that can't be read, a link to nothing say, isn't a change
         try {
           if (isChange(child)) return true;
