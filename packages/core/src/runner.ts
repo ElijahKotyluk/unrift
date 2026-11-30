@@ -958,16 +958,8 @@ function watchRecursive(
       const watcher = fsWatch(d, (_event, filename) => {
         if (filename) watchIfNewDir(join(d, filename));
 
-        // Our own snapshot writes shouldn't trigger another run, edits by
-        // the user (fixing or deleting a .snap) should
-        // (macOS also reports a change to the watched folder itself by its name)
-        if (
-          filename &&
-          (isOwnWrite(join(d, filename)) ||
-            (filename === basename(d) && isOwnWrite(d)))
-        ) {
-          return;
-        }
+        // Our own snapshot writes are told apart by isChange: a folder unrift
+        // wrote in may hold a file the user changed too
         // macOS reports a change to the watched folder by its own name
         const path =
           !filename ||
@@ -1328,6 +1320,8 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // The files in the test dir, what the last run used and `also`. Only
   // what's older than `before`, if given: after the first run, which started
   // before the watchers, what changed during it isn't known yet.
+  // Every file a run started with, so a gone one stays known
+  const everThere = new Set<string>();
   const snapshot = (also: string[], before?: number) => {
     // A test file the run found, by its path or its real path: esbuild
     // names a file in a linked test dir by the real one
@@ -1388,9 +1382,16 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
     if (stopFallback) walk(configDir);
     for (const path of [...usedFiles(), ...also]) add(path);
 
-    // Known and gone since, it stays known: put back, it's a change
+    // Known and gone since, it stays known: put back, it's a change. Only
+    // one there when a run started, not a test's temp file.
     for (const path of known.keys()) {
-      if (!next.has(path) && !existsSync(path)) next.set(path, "missing");
+      if (!next.has(path) && everThere.has(path) && !existsSync(path)) {
+        next.set(path, "missing");
+      }
+    }
+
+    for (const [path, stamp] of next) {
+      if (stamp !== "missing") everThere.add(path);
     }
 
     known = next;
@@ -1487,11 +1488,15 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   };
   // An event can name a folder for a change in it
   const isChange = (path: string): boolean => {
-    if (isOwnWrite(path) || isHidden(path)) return false;
+    if (isHidden(path)) return false;
 
     const full = resolve(path);
 
-    if (!isDirectory(full)) return !unchanged(full) && counts(full);
+    // A folder unrift wrote in, a snapshot's, is looked in all the same: a
+    // file in it changed by hand is a change, its own write isn't
+    if (!isDirectory(full)) {
+      return !isOwnWrite(path) && !unchanged(full) && counts(full);
+    }
 
     try {
       for (const name of readdirSync(full)) {

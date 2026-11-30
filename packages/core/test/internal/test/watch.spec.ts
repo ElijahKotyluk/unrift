@@ -502,6 +502,31 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("reruns for a snapshot edited while its folder was moved out and back", async () => {
+    const ws = workspace("snap-moved-back", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/sub/a.spec.ts": `import { it, expect } from "@unrift/core";\nit("a", () => expect(1).toMatchSnapshot());\n`,
+    });
+    const w = watch(ws.dir);
+
+    try {
+      // The first run writes it, unrift's own write in its folder
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      await sleep(1500);
+      renameSync(join(ws.dir, "test/sub"), join(ws.dir, "away"));
+      writeFileSync(
+        join(ws.dir, "away/__snapshots__/a.spec.ts.snap"),
+        "exports[`a 1`] = `2`;\n",
+      );
+      renameSync(join(ws.dir, "away"), join(ws.dir, "test/sub"));
+      expect(await w.waitFor(() => w.out.text.includes("1 failed"))).toBe(true);
+    } finally {
+      w.kill();
+    }
+  }, 15000);
+
   it("doesn't loop on a dot folder a test makes again each run", async () => {
     const ws = workspace("dot-folder", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,
