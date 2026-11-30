@@ -763,11 +763,16 @@ for (let i = 0; i < 2; i++) {
     mkdirSync(join(dir, "test"), { recursive: true });
     writeFileSync(
       join(dir, "unrift.config.ts"),
-      `export default { testDir: "test", matchers: ["./setup.mjs", "./setup.ts"] };\n`,
+      `export default { testDir: "test", matchers: ["./setup.mjs", "./setup.ts", "./optional.ts"] };\n`,
     );
     writeFileSync(
       join(dir, "setup.mjs"),
       `import { beforeEach } from "@unrift/core";\nexport const later = () => import("./store.ts");\nbeforeEach(async () => {\n  (await import("./counter.ts")).counter.n++;\n});\n`,
+    );
+    // Its import() of a file that isn't there doesn't build, Node never runs it
+    writeFileSync(
+      join(dir, "optional.ts"),
+      `export const local = () => import("./local-overrides.ts");\n`,
     );
     // Only setup.mjs's import() reaches it: shared once the graph of both builds
     writeFileSync(

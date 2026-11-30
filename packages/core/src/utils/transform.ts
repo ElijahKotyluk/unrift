@@ -363,6 +363,24 @@ export type TransformOptions = {
   lazy?: Array<[string, string[]]>;
 };
 
+/**
+ * Graphs built apart, as one: a file one shares by its own imports is
+ * shared that way, whatever another reaches it by.
+ */
+function merged(graphs: ImportGraph[]): ImportGraph {
+  const lazy = new Map(graphs.flatMap((g) => g.lazy));
+  const statics = new Set(
+    graphs.flatMap((g) =>
+      g.files.filter((f) => !g.lazy.some(([l]) => l === f)),
+    ),
+  );
+
+  return {
+    files: [...new Set(graphs.flatMap((g) => g.files))],
+    lazy: [...lazy].filter(([f]) => !statics.has(f)),
+  };
+}
+
 /** What importGraph() finds. */
 export type ImportGraph = {
   files: string[];
@@ -582,7 +600,13 @@ export async function importGraph(
       }),
     };
   } catch {
-    return { files: [], lazy: [] };
+    // One that doesn't build, an import() of a file that isn't there yet
+    // say, leaves the others' graphs: each on its own
+    return entries.length > 1
+      ? merged(
+          await Promise.all(entries.map((e) => importGraph([e], matchers))),
+        )
+      : { files: [], lazy: [] };
   }
 }
 
