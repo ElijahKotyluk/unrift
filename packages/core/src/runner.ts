@@ -2,6 +2,7 @@ import {
   watch as nodeWatch,
   existsSync,
   readdirSync,
+  realpathSync,
   statSync,
   type FSWatcher,
 } from "node:fs";
@@ -830,6 +831,15 @@ function modifiedSince(path: string, time: number): boolean {
   }
 }
 
+/** The path with links resolved, or as it is when it's gone. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
 // What an editor or the OS writes next to a file: Vim's swap files and the
 // one it checks it can write with, Emacs' lock, autosave and backup files,
 // JetBrains' save files, Finder's .DS_Store
@@ -1299,6 +1309,9 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // what's older than `before`, if given: after the first run, which started
   // before the watchers, what changed during it isn't known yet.
   const snapshot = (also: string[], before?: number) => {
+    // A test file the run found, by its path or its real path: esbuild
+    // names a file in a linked test dir by the real one
+    const found = new Set([...lastTestFiles].flatMap((f) => [f, realPath(f)]));
     const next = new Map<string, string>();
     const add = (path: string) => {
       const full = resolve(path);
@@ -1310,15 +1323,16 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       // So is a test file the run didn't find, moved in with its old time.
       // Gone stays gone, a file a test made and removed say.
       const testFile =
-        isSubpath(full, testDir) && isTestFileName(basename(full));
+        isTestFileName(basename(full)) &&
+        (found.has(full) || isSubpath(full, testDir));
       // A test file the run found and that's gone now was deleted during
       // it, unlike a temp file a test made, which it never found
       const changed =
         before !== undefined &&
         (stamp === "missing"
-          ? testFile && lastTestFiles.has(full)
+          ? testFile && found.has(full)
           : !(Number(stamp.split(":")[0]) < before) ||
-            (testFile && !lastTestFiles.has(full)));
+            (testFile && !found.has(full)));
 
       next.set(full, changed ? "changed" : stamp);
     };

@@ -756,6 +756,26 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("doesn't rerun at start for a test dir that's a link", async () => {
+    const ws = workspace("linked", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "real-tests/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+    });
+
+    symlinkSync(join(ws.dir, "real-tests"), join(ws.dir, "test"));
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      await sleep(1500);
+      expect(w.reruns()).toBe(0);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a test file moved in during the first run", async () => {
     const ws = workspace("moved-first", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,
