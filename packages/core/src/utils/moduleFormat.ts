@@ -57,6 +57,9 @@ export function writtenAsModule(path: string): boolean {
       const js = transformSync(source, {
         loader: /\.[cm]?ts$/.test(path) ? "ts" : "js",
         target: "node22",
+        // An import only used as a type is still module syntax, Node's
+        // type stripping keeps it
+        tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } },
       }).code;
 
       compileFunction(js, [

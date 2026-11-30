@@ -686,18 +686,24 @@ for (let i = 0; i < 2; i++) {
       join(dir, "lib/deco.ts"),
       `const tag = (c: unknown) => c;\n@tag class A {}\nvoid A;\nmodule.exports = { deco: 1 };\n`,
     );
+    // Its only module syntax an import of a type: an ES module, its this
+    // undefined, like Node and the bundle tell it
+    writeFileSync(
+      join(dir, "lib/side.ts"),
+      `import { Shape } from "../types.ts";\n(globalThis as { esm?: boolean }).esm = (this as unknown) === undefined;\nlet s: Shape | undefined;\nvoid s;\n`,
+    );
     // A folder by name, its index.ts
     mkdirSync(join(dir, "lib/utils"));
     writeFileSync(join(dir, "lib/utils/index.ts"), `exports.u = 1;\n`);
     writeFileSync(join(dir, "lib/a.ts"), `exports.u = require("./utils").u;\n`);
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport { state } from "./state.ts";\nbeforeEach(() => {\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla];\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport "./lib/side.ts";\nimport { state } from "./state.ts";\nbeforeEach(() => {\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, (globalThis as { esm?: boolean }).esm];\n});\n`,
     );
     // The same state.ts the hook counts in
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nit("a", () => expect([state.n, state.kind, state.label]).toEqual([1, "a", "l"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nit("a", () => expect([state.n, state.kind, state.label]).toEqual([1, "a", "l"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, true]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {
@@ -779,8 +785,8 @@ for (let i = 0; i < 2; i++) {
       `{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./*"] } } }\n`,
     );
     writeFileSync(join(dir, "other.mjs"), `export const value = 1;\n`);
-    // Left in a bundle: JSON needs an attribute the bundle can't keep. What
-    // only an import() reaches is shared, an enum compiles
+    // Left in a bundle: JSON needs an attribute the bundle can't keep, and
+    // what only an import() reaches is bundled for each test file
     writeFileSync(join(dir, "data.json"), `{ "ok": true }\n`);
     writeFileSync(join(dir, "enums.ts"), `export enum Color { Red = "red" }\n`);
 

@@ -302,7 +302,10 @@ function compile(
       result = buildSync({
         // Named by its own name, the map's source resolves from the file
         stdin: {
-          contents: source,
+          // An ES module stays one: with its type imports dropped, one that
+          // uses this at its top level would be wrapped as CommonJS. At the
+          // end, no line or column moves.
+          contents: format === "module" ? `${source}\nexport {};\n` : source,
           sourcefile: basename(path),
           resolveDir: dirname(path),
           loader: "ts",
