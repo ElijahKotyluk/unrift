@@ -485,7 +485,9 @@ function nodeLoads(
     if (!spec.startsWith(".") && !isAbsolute(spec)) return false;
 
     const target = resolve(projectRoot, edge.path);
-    const require = commonJs || edge.kind === "require-call";
+    // A require(), or any import in TypeScript compiled to CommonJS. An
+    // import() in a CommonJS .js file is resolved like an ES module's.
+    const require = edge.kind === "require-call" || (ts && commonJs);
 
     // An ES module gets only the names Node's lexer finds in CommonJS, the
     // bundle any
