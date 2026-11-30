@@ -345,18 +345,14 @@ export async function startRun(
   // loads does, like in Jest and Vitest.
   // Grows with what Node loads when it imports them, like an awaited
   // import() at their top level
-  const graphs = await Promise.all(
-    matchers.flatMap((m) =>
-      m.file && !m.file.includes(`${sep}node_modules${sep}`)
-        ? [importGraph(m.file, matcherFiles)]
-        : [],
-    ),
+  // One graph of them all: a file one imports is shared, whatever another
+  // reaches it by
+  const graph = await importGraph(
+    matcherFiles.filter((f) => !f.includes(`${sep}node_modules${sep}`)),
+    matcherFiles,
   );
-  const sharedFiles = new Set([
-    ...matcherFiles,
-    ...graphs.flatMap((g) => g.files),
-  ]);
-  const lazyFiles = graphs.flatMap((g) => g.lazy);
+  const sharedFiles = new Set([...matcherFiles, ...graph.files]);
+  const lazyFiles = graph.lazy;
   const matcherUrls = new Set(matchers.map((m) => m.url));
   // Once a run, a shared file's kind doesn't change during it
   const formats = new Map<string, boolean>();

@@ -756,6 +756,53 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
   });
 
+  it("shares a file one matchers module imports, whatever another reaches it by", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/two-matchers");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(
+      join(dir, "unrift.config.ts"),
+      `export default { testDir: "test", matchers: ["./a-setup.ts", "./b-setup.ts"] };\n`,
+    );
+    writeFileSync(
+      join(dir, "a-setup.ts"),
+      `export const later = () => import("./store.ts");\n`,
+    );
+    writeFileSync(
+      join(dir, "b-setup.ts"),
+      `import { beforeEach } from "@unrift/core";\nimport { store } from "./store.ts";\nbeforeEach(() => {\n  store.items.length = 0;\n  store.items.push("seed");\n});\n`,
+    );
+    writeFileSync(
+      join(dir, "store.ts"),
+      `import { name } from "./db.ts";\nexport const store = { items: [] as string[], name };\n`,
+    );
+    writeFileSync(join(dir, "db.ts"), `export const name = () => "real";\n`);
+    // Mocked, store.ts is still the one b-setup.ts seeds
+    writeFileSync(
+      join(dir, "test/a.spec.ts"),
+      `import { it, expect, mock } from "@unrift/core";\nimport { store } from "../store.ts";\nmock.module("../db.ts", () => ({ name: () => "mocked" }));\nit("a", () => expect(store.items).toEqual(["seed"]));\n`,
+    );
+
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [
+        resolve(process.cwd(), "bin/unrift.mjs"),
+        "--config",
+        join(dir, "unrift.config.ts"),
+        "--json",
+      ],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...process.env, CI: "" },
+        timeout: 20_000,
+      },
+    );
+
+    expect([status, JSON.parse(stdout).passed]).toEqual([0, 1]);
+  });
+
   it("bundles an import() target that re-exports a type", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/type-export");
 

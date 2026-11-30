@@ -386,14 +386,18 @@ export function isSharedCode(path: string): boolean {
  * and may never run. Empty if it doesn't build, importing it says why.
  */
 export async function importGraph(
-  file: string,
+  entries: string[],
   matchers: string[] = [],
 ): Promise<ImportGraph> {
-  const projectRoot = findProjectRoot(dirname(file));
+  if (entries.length === 0) return { files: [], lazy: [] };
+
+  const projectRoot = findProjectRoot(dirname(entries[0]));
 
   try {
+    // All of them in one: what one imports, another's import() gets shared
     const result = await build({
-      entryPoints: [file],
+      entryPoints: entries,
+      outdir: join(projectRoot, ".unrift-graph"),
       write: false,
       bundle: true,
       format: "esm",
@@ -407,9 +411,9 @@ export async function importGraph(
     });
 
     const inputs = result.metafile.inputs;
-    const real = safeRealpath(file);
-    const start = Object.keys(inputs).find(
-      (input) => safeRealpath(resolve(projectRoot, input)) === real,
+    const entryReals = new Set(entries.map((f) => safeRealpath(f)));
+    const starts = Object.keys(inputs).filter((input) =>
+      entryReals.has(safeRealpath(resolve(projectRoot, input))),
     );
     const reach = (from: string, seen: Set<string>, lazy: string[]) => {
       if (seen.has(from) || !inputs[from]) return;
@@ -429,11 +433,11 @@ export async function importGraph(
     const seen = new Set<string>();
     const lazy: string[] = [];
 
-    if (start) reach(start, seen, lazy);
+    for (const start of starts) reach(start, seen, lazy);
 
     // One that imports a matchers module back would keep the first test
     // file's copy of it, bundled it gets each file's
-    const own = new Set([file, ...matchers].map((f) => safeRealpath(f)));
+    const own = new Set([...entries, ...matchers].map((f) => safeRealpath(f)));
     // What an import() target reaches, its own import() targets too: Node
     // runs those unbundled once it's shared
     const closure = (from: string, found: Set<string>) => {
