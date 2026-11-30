@@ -809,6 +809,34 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("doesn't loop on a link to a folder in the test dir", async () => {
+    const ws = workspace("folder-link", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/sub/b.spec.ts": `import { it, expect } from "@unrift/core";\nit("b", () => expect(1).toMatchSnapshot());\n`,
+    });
+
+    symlinkSync(join(ws.dir, "test/sub"), join(ws.dir, "test/alias"));
+    // Its snapshot written already, the link leads to it
+    const first = watch(ws.dir);
+
+    expect(await first.waitFor(() => first.out.text.includes("for changes"))).toBe(
+      true,
+    );
+    first.kill();
+
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      await sleep(2000);
+      expect(w.reruns()).toBe(0);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a test file moved in during the first run", async () => {
     const ws = workspace("moved-first", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,

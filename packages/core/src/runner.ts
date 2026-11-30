@@ -1,6 +1,7 @@
 import {
   watch as nodeWatch,
   existsSync,
+  lstatSync,
   readdirSync,
   realpathSync,
   statSync,
@@ -1415,9 +1416,14 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
     return before !== undefined && stampOf(full) === before;
   };
+  // Not through a link, like the watcher and the snapshot: what a link to a
+  // folder holds isn't known, it would always look new. The test dir itself
+  // may be one.
   const isDirectory = (path: string) => {
     try {
-      return statSync(path).isDirectory();
+      return resolve(path) === resolve(testDir)
+        ? statSync(path).isDirectory()
+        : lstatSync(path).isDirectory();
     } catch {
       return false;
     }
