@@ -854,6 +854,10 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     const ws = workspace("linked", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,
       "real-tests/a.spec.ts": `import { it } from "@unrift/core";\nit("a", () => {});\n`,
+      // Its snapshot is written while a build fails: the config's folder is
+      // watched too, it reports the write by the real path
+      "real-tests/b.spec.ts": `import { it, expect } from "@unrift/core";\nit("b", () => expect(1).toMatchSnapshot());\n`,
+      "real-tests/broken.spec.ts": `import { it } from "@unrift/core";\nit("broken", () => {\n`,
     });
 
     symlinkSync(join(ws.dir, "real-tests"), join(ws.dir, "test"));
@@ -868,7 +872,7 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     } finally {
       w.kill();
     }
-  });
+  }, 15000);
 
   it("doesn't rerun for its own inline snapshot in a test dir that's a link", async () => {
     const ws = workspace("linked-inline", {

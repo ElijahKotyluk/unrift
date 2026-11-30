@@ -41,10 +41,15 @@ function stamp(path: string): string {
 }
 
 function set(path: string) {
-  const entry: [string, string] = [path, stamp(path)];
+  const now = stamp(path);
+  // By its real path too: in a test dir that's a link, a watcher on the
+  // folder it leads to reports it by that
+  const real = realPath(path);
 
-  written.set(entry[0], entry[1]);
-  pending.push(entry);
+  for (const at of real === path ? [path] : [path, real]) {
+    written.set(at, now);
+    pending.push([at, now]);
+  }
 }
 
 /** Call right after writing or removing `path`. */
