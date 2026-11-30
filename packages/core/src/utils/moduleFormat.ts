@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { compileFunction } from "node:vm";
 
-// By path and source
-const detected = new Map<string, boolean>();
+// By file, its last source: an edit replaces it
+const detected = new Map<string, { key: string; found: boolean }>();
 
 /**
  * ES module or CommonJS, the way Node tells for a file of the project: by
@@ -47,7 +47,8 @@ export function writtenAsModule(path: string): boolean {
   }
 
   const key = createHash("sha256").update(`${path}\0${source}`).digest("hex");
-  let found = detected.get(key);
+  const last = detected.get(path);
+  let found = last?.key === key ? last.found : undefined;
 
   if (found === undefined) {
     try {
@@ -70,7 +71,7 @@ export function writtenAsModule(path: string): boolean {
       found = true;
     }
 
-    detected.set(key, found);
+    detected.set(path, { key, found });
   }
 
   return found;

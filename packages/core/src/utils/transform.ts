@@ -447,6 +447,37 @@ export async function importGraph(
     };
 
     const reaches = new Map<string, string[]>();
+    // Shared through the hook's own imports: a mock doesn't get past them
+    const statics = new Set(seen);
+    // Once a call, targets share most of a graph
+    const formats = new Map<string, "module" | "commonjs">();
+    const formatOf = (path: string) => {
+      let found = formats.get(path);
+
+      if (!found) {
+        found = moduleFormat(path);
+        formats.set(path, found);
+      }
+
+      return found;
+    };
+    // Its imports first, for all of a target: they're cheap, its text isn't
+    const loads = new Map<string, boolean>();
+    const imports = new Map<string, boolean>();
+    const memo =
+      (seenAs: Map<string, boolean>, importsOnly: boolean) =>
+      (input: string) => {
+        let found = seenAs.get(input);
+
+        if (found === undefined) {
+          found = nodeLoads(input, inputs, projectRoot, formatOf, importsOnly);
+          seenAs.set(input, found);
+        }
+
+        return found;
+      };
+    const importsLoad = memo(imports, true);
+    const loadsInNode = memo(loads, false);
     // Once a run, each test file's bundle compares them
     const reals = new Map<string, string>();
     const realOf = (input: string) => {
@@ -466,6 +497,9 @@ export async function importGraph(
       const walk = (input: string) => {
         if (found.has(input) || !inputs[input]) return;
         found.add(input);
+
+        // Itself mocked, an import of it is. What it imports, it keeps.
+        if (input !== from && statics.has(input)) return;
 
         for (const edge of inputs[input].imports) {
           // Imports only: a mock doesn't take a require()
@@ -496,7 +530,8 @@ export async function importGraph(
         ![...all].some((input) =>
           own.has(safeRealpath(resolve(projectRoot, input))),
         ) &&
-        fresh.every((input) => nodeLoads(input, inputs, projectRoot))
+        fresh.every(importsLoad) &&
+        fresh.every(loadsInNode)
       ) {
         for (const input of fresh) {
           seen.add(input);
@@ -531,13 +566,15 @@ function nodeLoads(
   input: string,
   inputs: Metafile["inputs"],
   projectRoot: string,
+  formatOf: (path: string) => "module" | "commonjs" = moduleFormat,
+  importsOnly = false,
 ): boolean {
   const path = resolve(projectRoot, input);
 
   if (!CODE.test(path)) return false;
 
   const ts = /\.[cm]?ts$/.test(path);
-  const commonJs = moduleFormat(path) === "commonjs";
+  const commonJs = formatOf(path) === "commonjs";
 
   for (const edge of inputs[input].imports) {
     if (edge.external) continue;
@@ -556,7 +593,7 @@ function nodeLoads(
 
     // An ES module gets only the names Node's lexer finds in CommonJS, the
     // bundle any
-    if (!require && moduleFormat(target) === "commonjs") return false;
+    if (!require && formatOf(target) === "commonjs") return false;
 
     // The file Node finds first is the bundle's: CommonJS tries .js and an
     // index.js, an ES module the name as written, then the loader what
@@ -578,9 +615,12 @@ function nodeLoads(
     if (first !== target) return false;
   }
 
+  // What it imports is fine, its own text is looked at after
+  if (importsOnly) return true;
+
   // Written as an ES module in a CommonJS package: Node gives an import of
   // it its module.exports, the bundle its exports. Bundled, like before.
-  if (moduleFormat(path) === "commonjs" && writtenAsModule(path)) return false;
+  if (formatOf(path) === "commonjs" && writtenAsModule(path)) return false;
 
   if (/\.c[jt]s$/.test(path)) return true;
 
@@ -594,7 +634,7 @@ function nodeLoads(
 
   // An ES module, told like Node and the loader tell it, has none of
   // CommonJS: the bundle gives it those, Node doesn't
-  const esm = moduleFormat(path) === "module";
+  const esm = formatOf(path) === "module";
   if (!esm) return true;
 
   text = codeOf(path, text);

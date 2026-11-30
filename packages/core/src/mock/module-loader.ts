@@ -261,8 +261,8 @@ function tsconfigStamp(path: string, seen = new Set<string>()): string {
   ].join(",");
 }
 
-// By source and format
-const compiled = new Map<string, string>();
+// By file, its last source and format: an edit replaces it
+const compiled = new Map<string, { key: string; code: string }>();
 // What each file was last compiled to
 const latest = new Map<string, string>();
 
@@ -292,7 +292,8 @@ function compile(
       `${path}\0${format}\0${tsconfig ? tsconfigStamp(tsconfig) : ""}\0${source}`,
     )
     .digest("hex");
-  let code = compiled.get(key);
+  const last = compiled.get(path);
+  let code = last?.key === key ? last.code : undefined;
 
   if (!code) {
     let result;
@@ -344,7 +345,7 @@ function compile(
       code = withMap(code, (mappings) => dropPrologue(mappings));
     }
 
-    compiled.set(key, code);
+    compiled.set(path, { key, code });
   }
 
   // Each time, it goes by the files there are now
