@@ -775,7 +775,11 @@ for (let i = 0; i < 2; i++) {
       `import { hostname } from "node:os";\nimport { name } from "./db.ts";\nimport { state } from "./state.ts";\nexport const who = () => name();\nexport const host = () => hostname();\nexport const bump = () => state.n++;\n`,
     );
     writeFileSync(join(dir, "db.ts"), `export const name = () => "real";\n`);
-    writeFileSync(join(dir, "state.ts"), `export const state = { n: 0 };\n`);
+    // A word in a comment or string isn't CommonJS, it's still shared
+    writeFileSync(
+      join(dir, "state.ts"),
+      `// Tests that require a counter use this\nexport const state = { n: 0, note: "require exports." };\n`,
+    );
     writeFileSync(
       join(dir, "test/a.spec.ts"),
       `import { it, expect } from "@unrift/core";\nimport { who } from "../fixtures.ts";\nit("a", () => expect(who()).toBe("real"));\n`,

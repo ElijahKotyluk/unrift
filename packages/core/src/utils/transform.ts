@@ -1,4 +1,4 @@
-import { build, type Metafile, type Plugin } from "esbuild";
+import { build, transformSync, type Metafile, type Plugin } from "esbuild";
 import { threadId } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import {
@@ -447,6 +447,18 @@ export async function importGraph(
     };
 
     const reaches = new Map<string, string[]>();
+    // Once a run, each test file's bundle compares them
+    const reals = new Map<string, string>();
+    const realOf = (input: string) => {
+      let found = reals.get(input);
+
+      if (found === undefined) {
+        found = safeRealpath(resolve(projectRoot, input));
+        reals.set(input, found);
+      }
+
+      return found;
+    };
     // What one file reaches, a package or built-in by its name
     const reachedFrom = (from: string) => {
       const found = new Set<string>();
@@ -469,10 +481,7 @@ export async function importGraph(
 
       walk(from);
 
-      return [
-        ...[...found].map((input) => resolve(projectRoot, input)),
-        ...named,
-      ];
+      return [...[...found].map(realOf), ...named];
     };
 
     // Each import() target with all it reaches, if Node loads all of it
@@ -491,7 +500,7 @@ export async function importGraph(
       ) {
         for (const input of fresh) {
           seen.add(input);
-          reaches.set(resolve(projectRoot, input), reachedFrom(input));
+          reaches.set(realOf(input), reachedFrom(input));
         }
       }
     }
@@ -503,7 +512,7 @@ export async function importGraph(
     return {
       files,
       lazy: files.flatMap((f) => {
-        const all = reaches.get(f);
+        const all = reaches.get(safeRealpath(f));
 
         return all ? [[f, all] as [string, string[]]] : [];
       }),
@@ -588,6 +597,8 @@ function nodeLoads(
   const esm = moduleFormat(path) === "module";
   if (!esm) return true;
 
+  text = codeOf(path, text);
+
   // One it binds itself at its top level, `const require = createRequire(
   // ...)` say, is its own. Only a line that starts with the binding: one in
   // a function or a `declare` block is indented, `declare const` is
@@ -609,6 +620,29 @@ function nodeLoads(
   );
 }
 
+/**
+ * The code alone, so a word in a comment or a string isn't a use: esbuild
+ * drops the comments, the strings are emptied. Lines stay lines.
+ */
+function codeOf(path: string, text: string): string {
+  try {
+    const { code } = transformSync(text, {
+      loader: /\.[cm]?tsx?$/.test(path)
+        ? path.endsWith("x")
+          ? "tsx"
+          : "ts"
+        : path.endsWith("x")
+          ? "jsx"
+          : "js",
+      logLevel: "silent",
+    });
+
+    return code.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, '""');
+  } catch {
+    return text;
+  }
+}
+
 function isFile(path: string): boolean {
   try {
     return statSync(path).isFile();
@@ -618,6 +652,39 @@ function isFile(path: string): boolean {
 }
 
 const SHARED_CJS = "unrift-shared-cjs";
+
+// By a run's list, every test file of the run gets the same one
+const reachMaps = new WeakMap<object, Map<string, string[]>>();
+const reachKeys = new WeakMap<object, string>();
+
+function reachMap(lazy: Array<[string, string[]]>): Map<string, string[]> {
+  let map = reachMaps.get(lazy);
+
+  if (!map) {
+    map = new Map(lazy.map(([f, all]) => [safeRealpath(f), all]));
+    reachMaps.set(lazy, map);
+  }
+
+  return map;
+}
+
+/** Short, for the cache key: what each file shared through import() reaches. */
+function reachKey(lazy: Array<[string, string[]]>): string {
+  if (lazy.length === 0) return "";
+
+  let key = reachKeys.get(lazy);
+
+  if (key === undefined) {
+    const hash = createHash("sha256");
+
+    for (const [f, all] of lazy) hash.update(`${f}=${all.join(",")}\0`);
+
+    key = hash.digest("hex");
+    reachKeys.set(lazy, key);
+  }
+
+  return key;
+}
 // A package or built-in an import() target reaches, by its name
 const EXTERNAL = "external:";
 
@@ -630,12 +697,9 @@ function sharedPlugin(
 ): Plugin {
   const paths = new Set(files.flatMap((f) => [f, safeRealpath(f)]));
   const cjs = new Set(commonJs.flatMap((f) => [f, safeRealpath(f)]));
-  const reaches = new Map(
-    lazy.map(([f, all]) => [
-      safeRealpath(f),
-      all.map((a) => (a.startsWith(EXTERNAL) ? a : safeRealpath(a))),
-    ]),
-  );
+  // Real paths already, from importGraph. Only a test that mocks needs it.
+  const reaches =
+    mocked.length > 0 ? reachMap(lazy) : new Map<string, string[]>();
 
   return {
     name: "unrift-shared",
@@ -728,7 +792,7 @@ export async function toImportUrl(
   const shared = (options.shared ?? []).filter((f) => f !== filePath);
   const sharedCommonJs = options.sharedCommonJs ?? [];
   const lazy = options.lazy ?? [];
-  const key: CacheKey = `${mode}:${coverage ? "cov" : ""}:${shared.join("\0")}:${sharedCommonJs.join("\0")}:${lazy.map(([f, all]) => `${f}=${all.join(",")}`).join("\0")}:${filePath}`;
+  const key: CacheKey = `${mode}:${coverage ? "cov" : ""}:${shared.join("\0")}:${sharedCommonJs.join("\0")}:${reachKey(lazy)}:${filePath}`;
 
   usedIn.set(key, generation);
 
