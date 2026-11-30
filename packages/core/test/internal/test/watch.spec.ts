@@ -620,6 +620,32 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("doesn't rerun for a temp folder a test imports from and removes", async () => {
+    const ws = workspace("temp-folder", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+    });
+    const tmp = JSON.stringify(join(ws.dir, "test/tmp"));
+
+    ws.write(
+      "test/a.spec.ts",
+      `import { it, expect } from "@unrift/core";\nimport { mkdirSync, rmSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nimport { pathToFileURL } from "node:url";\nit("a", async () => {\n  mkdirSync(${tmp}, { recursive: true });\n  const file = join(${tmp}, \`gen-\${Date.now()}-\${Math.random()}.mjs\`);\n  writeFileSync(file, "export const v = 1;\\n");\n  const { v } = await import(pathToFileURL(file).href);\n  rmSync(${tmp}, { recursive: true });\n  expect(v).toBe(1);\n});\n`,
+    );
+    const spec = join(ws.dir, "test/a.spec.ts");
+    const w = watch(ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      writeFileSync(spec, readFileSync(spec, "utf8") + "\n");
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2500);
+      expect(w.reruns()).toBe(1);
+    } finally {
+      w.kill();
+    }
+  });
+
   it("reruns for a folder moved in with a link to nothing in it", async () => {
     const ws = workspace("dangling", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,

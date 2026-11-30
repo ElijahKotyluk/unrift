@@ -1370,9 +1370,13 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       return (
         full.endsWith(".snap") ||
         basename(full) === "__snapshots__" ||
-        [...known.keys(), ...usedAtEnd].some(
-          (path) => path === full || path.startsWith(full + sep),
-        )
+        // Not one already gone when the run started, a temp import say
+        [
+          ...[...known]
+            .filter(([, stamp]) => stamp !== "missing")
+            .map(([path]) => path),
+          ...usedAtEnd,
+        ].some((path) => path === full || path.startsWith(full + sep))
       );
     }
 
@@ -1446,7 +1450,13 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
 
     // Or a known file in it gone
     for (const path of known.keys()) {
-      if (dirname(path) === full && !existsSync(path)) return true;
+      if (
+        dirname(path) === full &&
+        known.get(path) !== "missing" &&
+        !existsSync(path)
+      ) {
+        return true;
+      }
     }
 
     return false;
