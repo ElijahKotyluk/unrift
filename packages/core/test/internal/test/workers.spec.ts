@@ -924,6 +924,52 @@ for (let i = 0; i < 2; i++) {
     expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
   });
 
+  it("bundles an import() target that adds hooks, for each test file", () => {
+    const dir = resolve(process.cwd(), "test/workers/.work/lazy-hooks");
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "test"), { recursive: true });
+    writeFileSync(
+      join(dir, "unrift.config.ts"),
+      `export default { testDir: "test", matchers: ["./setup.ts"] };\n`,
+    );
+    // Never run, it's only named
+    writeFileSync(
+      join(dir, "setup.ts"),
+      `export const loadDb = () => import("./db-hooks.ts");\n`,
+    );
+    // Shared, its hook would run for the first test file only
+    writeFileSync(
+      join(dir, "db-hooks.ts"),
+      `import { beforeEach } from "@unrift/core";\nexport const db = { rows: [] as string[] };\nbeforeEach(() => {\n  db.rows = ["seed"];\n});\n`,
+    );
+
+    for (const name of ["a", "b"]) {
+      writeFileSync(
+        join(dir, `test/${name}.spec.ts`),
+        `import { it, expect } from "@unrift/core";\nimport { db } from "../db-hooks.ts";\nit("${name}", () => {\n  expect(db.rows).toEqual(["seed"]);\n  db.rows.push("dirty");\n});\n`,
+      );
+    }
+
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [
+        resolve(process.cwd(), "bin/unrift.mjs"),
+        "--config",
+        join(dir, "unrift.config.ts"),
+        "--json",
+      ],
+      {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...process.env, CI: "" },
+        timeout: 20_000,
+      },
+    );
+
+    expect([status, JSON.parse(stdout).passed]).toEqual([0, 2]);
+  });
+
   it("bundles an import() target that re-exports a type", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/type-export");
 

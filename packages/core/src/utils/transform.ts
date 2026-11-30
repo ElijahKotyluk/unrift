@@ -627,6 +627,9 @@ export async function importGraph(
           own.has(safeRealpath(resolve(projectRoot, input))),
         ) &&
         !reachesOwnPackage(target, named) &&
+        // One that imports unrift may add hooks at its top level: shared,
+        // they'd run for the first test file only. Bundled, for each.
+        ![...named].some((spec) => packageNamed(spec) === "@unrift/core") &&
         fresh.every(importsLoad) &&
         fresh.every(loadsInNode) &&
         fresh.every(linksInNode)
