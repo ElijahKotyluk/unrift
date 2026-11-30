@@ -1400,6 +1400,20 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   // the test dir only once a run saw it, a fixture a test reads say. One a
   // test makes and removes was never seen. While a build fails, what it
   // uses isn't known, anything under the config's folder is part of it.
+  // In a dot folder or node_modules of the test dir, which the watcher
+  // skips. A dot file like .env is fine.
+  const isHidden = (path: string) => {
+    const rel = relative(resolve(testDir), resolve(path));
+
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
+
+    const parts = rel.split(sep);
+    const folders = isDirectory(path) ? parts : parts.slice(0, -1);
+
+    return folders.some(
+      (part) => part.startsWith(".") || part === "node_modules",
+    );
+  };
   // By its path, a link in it may lead elsewhere
   const inTestDir = (path: string) => {
     const dir = resolve(testDir);
@@ -1470,7 +1484,7 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
   };
   // An event can name a folder for a change in it
   const isChange = (path: string): boolean => {
-    if (isOwnWrite(path)) return false;
+    if (isOwnWrite(path) || isHidden(path)) return false;
 
     const full = resolve(path);
 
@@ -1499,10 +1513,10 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
       return false;
     }
 
-    // Or a known file in it gone
+    // Or a known file in it gone, in a folder in it say
     for (const path of known.keys()) {
       if (
-        dirname(path) === full &&
+        path.startsWith(full + sep) &&
         known.get(path) !== "missing" &&
         !existsSync(path)
       ) {

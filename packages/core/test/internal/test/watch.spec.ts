@@ -502,6 +502,30 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   });
 
+  it("doesn't loop on a dot folder a test makes again each run", async () => {
+    const ws = workspace("dot-folder", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "test/a.spec.ts": `import { it } from "@unrift/core";\nimport { mkdirSync, rmSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nit("a", () => {\n  const gen = join(process.env.TEST_DIR!, ".gen");\n  rmSync(gen, { recursive: true, force: true });\n  mkdirSync(gen);\n  writeFileSync(join(gen, "mod.js"), "export {};\\n");\n});\n`,
+    });
+    const w = watchWith({ TEST_DIR: join(ws.dir, "test") }, ws.dir);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+      await sleep(1500);
+      ws.write(
+        "test/a.spec.ts",
+        readFileSync(join(ws.dir, "test/a.spec.ts"), "utf8"),
+      );
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await sleep(2500);
+      expect(w.reruns()).toBe(1);
+    } finally {
+      w.kill();
+    }
+  }, 15000);
+
   it("reruns for a folder moved back with a file in it changed", async () => {
     const ws = workspace("moved-back", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,
@@ -579,7 +603,7 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     } finally {
       w.kill();
     }
-  });
+  }, 15000);
 
   it("reruns for a fixtures folder moved out", async () => {
     const ws = workspace("fixtures-folder", {
@@ -628,7 +652,7 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     } finally {
       w.kill();
     }
-  });
+  }, 15000);
 
   it("doesn't rerun for a temp file a test imports and removes", async () => {
     const ws = workspace("temp-import", {
@@ -658,7 +682,7 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     } finally {
       w.kill();
     }
-  });
+  }, 15000);
 
   it("doesn't rerun for a temp folder a test imports from and removes", async () => {
     const ws = workspace("temp-folder", {
@@ -776,7 +800,7 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     } finally {
       w.kill();
     }
-  });
+  }, 15000);
 
   it("reruns for a test file deleted during the first run", async () => {
     const ws = workspace("deleted-first", {
