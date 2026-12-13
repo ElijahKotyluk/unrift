@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { where } from "../fixtures/globals/where";
 import { seen } from "../fixtures/globals/mocked";
+import { meta } from "../fixtures/globals/meta";
+import { spaced } from "../fixtures/globals/spaced";
 
 // Runs before the imports, still as this file
 mock.module("../fixtures/globals/mocked", () => ({
@@ -34,4 +36,14 @@ it("gives each bundled file its own __dirname, import.meta and require", () => {
     data: { v: 1 },
   });
   expect(seen).toEqual([here, { v: 1 }]);
+  // import.meta itself is the file's too, and so with a comment in it
+  expect([meta, spaced]).toEqual([
+    {
+      url: pathToFileURL(join(fixtures, "meta.ts")).href,
+      dirname: fixtures,
+      filename: join(fixtures, "meta.ts"),
+      resolved: pathToFileURL(join(fixtures, "data.cjs")).href,
+    },
+    pathToFileURL(join(fixtures, "spaced.ts")).href,
+  ]);
 });

@@ -17,6 +17,7 @@ import { join, basename, extname, resolve, dirname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
+  BUNDLE_META,
   FILE_GLOBALS,
   fileGlobalsPlugin,
   withoutFileGlobals,
@@ -520,6 +521,7 @@ export async function toImportUrl(
       external: ["@unrift/*", "@unrift/core", "@unrift/core/*"],
       absWorkingDir: projectRoot,
       define: FILE_GLOBALS,
+      banner: { js: BUNDLE_META },
       sourcemap: "inline",
       sourcesContent: true,
       // An export no test imports would be dropped and never count as uncovered

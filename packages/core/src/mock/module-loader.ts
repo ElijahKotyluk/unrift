@@ -371,11 +371,15 @@ function compile(
 function requireByName(code: string, dir: string): string {
   const starts = lineStarts(code);
   const shifts: Array<{ line: number; column: number; by: number }> = [];
+  const isCode = codeAt(code);
 
   const out = code.replace(
     // Not a method, x.require("./a") is some other function
     /(?<![\w$.])require\((["'])(\.\.?\/[^"']+)\1\)/g,
     (call, quote: string, spec: string, offset: number) => {
+      // Not in a string, a template or a comment
+      if (!isCode(offset)) return call;
+
       const plain = [
         spec,
         `${spec}.js`,
@@ -415,6 +419,115 @@ function requireByName(code: string, dir: string): string {
         mappings: shiftColumns(map.mappings, shifts),
       }))
     : out;
+}
+
+/**
+ * Whether an offset of `code` is code, not in a string, a template's text,
+ * a comment or a regex. Good enough for what esbuild writes.
+ */
+function codeAt(code: string): (offset: number) => boolean {
+  const text: Array<[number, number]> = [];
+  // The ${ of each template the code is in, by its brace depth
+  const templates: number[] = [];
+  let depth = 0;
+  let i = 0;
+  let last = "";
+
+  const skip = (from: number, end: (at: number) => number) => {
+    const to = end(from);
+
+    text.push([from, to]);
+    i = to;
+  };
+
+  const quoted = (quote: string) => (from: number) => {
+    let at = from + 1;
+
+    while (at < code.length && code[at] !== quote && code[at] !== "\n") {
+      at += code[at] === "\\" ? 2 : 1;
+    }
+
+    return at + 1;
+  };
+
+  // Up to its end or a ${, the template goes on after the matching }
+  const template = (from: number) => {
+    let at = from;
+
+    while (at < code.length && code[at] !== "`") {
+      if (code[at] === "\\") at += 2;
+      else if (code[at] === "$" && code[at + 1] === "{") return at;
+      else at++;
+    }
+
+    return at + 1;
+  };
+
+  const startTemplate = (from: number) => {
+    const end = template(from + 1);
+
+    text.push([from, end]);
+    i = end;
+
+    if (code[end] === "$") {
+      templates.push(depth);
+      depth++;
+      i = end + 2;
+    }
+  };
+
+  while (i < code.length) {
+    const c = code[i];
+
+    if (c === "/" && code[i + 1] === "/") {
+      skip(i, (from) => {
+        const nl = code.indexOf("\n", from);
+
+        return nl === -1 ? code.length : nl;
+      });
+    } else if (c === "/" && code[i + 1] === "*") {
+      skip(i, (from) => {
+        const close = code.indexOf("*/", from + 2);
+
+        return close === -1 ? code.length : close + 2;
+      });
+    } else if (c === "/" && /^$|[(,=:[!&|?{};+\-*%<>~^]$/.test(last)) {
+      skip(i, (from) => {
+        let at = from + 1;
+        let inClass = false;
+
+        while (at < code.length && code[at] !== "\n") {
+          if (code[at] === "\\") at++;
+          else if (code[at] === "[") inClass = true;
+          else if (code[at] === "]") inClass = false;
+          else if (code[at] === "/" && !inClass) break;
+          at++;
+        }
+
+        return at + 1;
+      });
+      last = "/";
+    } else if (c === '"' || c === "'") {
+      skip(i, quoted(c));
+      last = c;
+    } else if (c === "`") {
+      startTemplate(i);
+      last = "`";
+    } else if (c === "}" && templates.at(-1) === depth - 1) {
+      // Back in the template's text
+      templates.pop();
+      depth--;
+      startTemplate(i);
+      last = "`";
+    } else {
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      if (!/\s/.test(c)) last = c;
+      i++;
+    }
+  }
+
+  return (offset) => !text.some(([from, to]) => offset >= from && offset < to);
 }
 
 /** Code with its inline source map changed. */

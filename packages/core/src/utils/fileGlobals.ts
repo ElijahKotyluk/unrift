@@ -10,18 +10,23 @@ import {
 } from "../coverage/sourcemap.js";
 
 // A bundle is one file in a temp folder, so without this every file in it
-// would get the bundle's __dirname, import.meta.url and require. esbuild's
-// define only swaps a name the file doesn't declare itself.
+// would get the bundle's __dirname, import.meta and require. esbuild's
+// define only swaps a name the file doesn't declare itself. import.meta
+// itself, destructured say, is an object of the file's own, like Vitest's.
 export const FILE_GLOBALS = {
   __dirname: "__unrift_dirname",
   __filename: "__unrift_filename",
+  "import.meta": "__unrift_meta",
   "import.meta.dirname": "__unrift_dirname",
   "import.meta.filename": "__unrift_filename",
   "import.meta.url": "__unrift_url",
   require: "__unrift_require",
 };
 
-const USES = /\b(__dirname|__filename|require)\b|\bimport\.meta\b/;
+/** At the top of the bundle, the bundle's own import.meta. */
+export const BUNDLE_META = "const __unrift_bundle_meta = import.meta;";
+
+const USES = /\b(__dirname|__filename|require)\b/;
 // A hashbang and a "use strict" have to stay first
 const PROLOGUE = /^(#![^\n]*\n)?(\s*(["'])use strict\3;?)?/;
 
@@ -31,6 +36,8 @@ function declarations(path: string, withRequire: boolean): string {
     `var __unrift_dirname = ${JSON.stringify(dirname(path))};`,
     `var __unrift_filename = ${JSON.stringify(path)};`,
     `var __unrift_url = ${JSON.stringify(pathToFileURL(path).href)};`,
+    // A relative resolve() from the file, not the bundle
+    `var __unrift_meta = { ...__unrift_bundle_meta, url: __unrift_url, dirname: __unrift_dirname, filename: __unrift_filename, resolve: (s) => /^(\\.{0,2}\\/|file:)/.test(s) ? new URL(s, __unrift_url).href : __unrift_bundle_meta.resolve(s) };`,
   ];
 
   // A call, so bundling keeps it even when nothing uses it. The global
@@ -51,7 +58,10 @@ function declarations(path: string, withRequire: boolean): string {
  * numbers. `withoutFileGlobals` takes them out of the bundle's source map.
  */
 export function withFileGlobals(path: string, source: string): string {
-  if (!USES.test(source)) return source;
+  // import.meta can have spaces and comments in it, import /* x */ .meta
+  const meta = /\bimport\b/.test(source) && /\bmeta\b/.test(source);
+
+  if (!meta && !USES.test(source)) return source;
 
   const at = PROLOGUE.exec(source)?.[0].length ?? 0;
   const decls = declarations(path, /\brequire\b/.test(source));
