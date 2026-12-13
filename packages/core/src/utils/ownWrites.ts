@@ -1,14 +1,30 @@
 /**
  * What unrift itself wrote, so watch mode can tell its own writes from the
- * user's. Each path is stamped by mtime and size right as it's written: a
- * change after that, even during the same run, changes the stamp.
+ * user's. Each path is stamped by mtime, size and content right as it's
+ * written: a change after that, even during the same run, changes the stamp.
  *
  * A worker sends its stamps with its results (see take in run.ts), the
  * watcher is in the main thread.
  */
 
-import { statSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+
+/**
+ * The path with links resolved. Gone, by the nearest folder that's still
+ * there: a snapshot folder unrift removed with its last file, say.
+ */
+function realPath(path: string): string {
+  try {
+    // The native one, it's called for most paths watch mode looks at
+    return realpathSync.native(path);
+  } catch {
+    const parent = dirname(path);
+
+    return parent === path ? path : join(realPath(parent), basename(path));
+  }
+}
 
 /** Path to its stamp, kept across runs. Only an unchanged path matches. */
 const written = new Map<string, string>();
@@ -19,17 +35,28 @@ function stamp(path: string): string {
   try {
     const st = statSync(path);
 
-    return `${st.mtimeMs}:${st.size}`;
+    // A file system that keeps times to the second could give a same-size
+    // edit the same mtime, its content tells them apart
+    const hash = st.isFile()
+      ? createHash("sha256").update(readFileSync(path)).digest("hex")
+      : "";
+
+    return `${st.mtimeMs}:${st.size}:${hash}`;
   } catch {
     return "missing";
   }
 }
 
 function set(path: string) {
-  const entry: [string, string] = [path, stamp(path)];
+  const now = stamp(path);
+  // By its real path too: in a test dir that's a link, a watcher on the
+  // folder it leads to reports it by that
+  const real = realPath(path);
 
-  written.set(entry[0], entry[1]);
-  pending.push(entry);
+  for (const at of real === path ? [path] : [path, real]) {
+    written.set(at, now);
+    pending.push([at, now]);
+  }
 }
 
 /** Call right after writing or removing `path`. */
@@ -55,9 +82,31 @@ export function addWrites(entries: Array<[string, string]>): void {
   for (const [path, value] of entries) written.set(path, value);
 }
 
+/**
+ * Its stamp with its content, for a file unrift wrote, by the path it wrote
+ * or its real one. Watch mode tells a same-size edit in the same second by
+ * that too.
+ */
+export function stampIfWritten(path: string): string | undefined {
+  const given = resolve(path);
+
+  if (written.has(given)) return stamp(given);
+  // Nothing written, no path to look up
+  if (written.size === 0) return undefined;
+
+  // An inline snapshot is written by the test's real path, a watcher on a
+  // linked test dir reports the link
+  const real = realPath(given);
+
+  return real !== given && written.has(real) ? stamp(real) : undefined;
+}
+
 /** Whether `path` is as unrift left it. */
 export function isOwnWrite(path: string): boolean {
-  const full = resolve(path);
+  // By the path given, or its real one: a write is noted by the path it
+  // was made at, a watcher on a linked folder reports the link
+  const given = resolve(path);
+  const full = written.has(given) ? given : realPath(given);
   const own = written.get(full);
 
   if (own === undefined) return false;

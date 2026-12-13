@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { diffLines, escapeTemplate } from "./file.js";
 import { serialize } from "./serialize.js";
+import { compiledSource } from "../mock/module-loader.js";
 import { noteWrite } from "../utils/ownWrites.js";
 import type { SnapshotUpdateMode } from "./state.js";
 
@@ -369,7 +370,7 @@ function getSourceMap(path: string): SourceMap | null {
   let map: SourceMap | null = null;
 
   try {
-    const code = readFileSync(path, "utf8");
+    const code = compiledSource(path) ?? readFileSync(path, "utf8");
     const match = code.match(
       /\/\/# sourceMappingURL=data:application\/json;base64,([A-Za-z0-9+/=]+)\s*$/,
     );

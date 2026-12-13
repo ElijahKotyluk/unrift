@@ -21,6 +21,7 @@ import {
   addBundledFiles,
   inBuildCache,
   importGraph,
+  isBundled,
   isSharedCode,
   toImportUrl,
 } from "./utils/transform.js";
@@ -52,6 +53,7 @@ import {
   takeLoads,
   setMatcherCopy,
   setRunGeneration,
+  compiledSource,
 } from "./mock/module-loader.js";
 import { useRealTimers } from "./mock/timers.js";
 
@@ -388,6 +390,7 @@ export async function startRun(
         state.bailed = value;
       },
       abandoned: false,
+      bundled: isBundled(file),
       current: null as Test | null,
     };
 
@@ -601,12 +604,23 @@ export async function startRun(
       // Once at the end, a take per file adds up over many files. Packages
       // are never reported, leave them out.
       scripts: coverage
-        ? (await takeCoverage()).filter(
-            (script) =>
-              bundles.has(script.url) ||
-              (script.url.startsWith("file:") &&
-                !script.url.includes("/node_modules/")),
-          )
+        ? (await takeCoverage())
+            .filter(
+              (script) =>
+                bundles.has(script.url) ||
+                (script.url.startsWith("file:") &&
+                  !script.url.includes("/node_modules/")),
+            )
+            .map((script) => {
+              // Compiled in this thread, what V8 counted
+              const source = bundles.has(script.url)
+                ? undefined
+                : compiledSource(
+                    fileURLToPath(script.url.replace(/[?#].*$/, "")),
+                  );
+
+              return source ? { ...script, source } : script;
+            })
         : [],
     };
   }

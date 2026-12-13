@@ -426,6 +426,41 @@ it("js", () => {
     );
   });
 
+  it("writes inline snapshots in TypeScript unrift changes to run it", () => {
+    const ws = workspace("inline-changed");
+
+    // __dirname gets its own value put in the bundle, after a "use strict"
+    // with no semicolon. The CommonJS file it imports has its own process.
+    ws.setSource(
+      `"use strict"\nimport { it, expect } from "@unrift/core";\nimport own from "./own.cjs";\nit("a", () => expect([typeof __dirname, own]).toMatchInlineSnapshot());\n`,
+    );
+    writeFileSync(
+      join(ws.dir, "own.cjs"),
+      `const process = require("node:process");\nmodule.exports = typeof process.cwd;\n`,
+    );
+    // Compiled when Node loads it, for a .mjs test
+    writeFileSync(
+      join(ws.dir, "check.ts"),
+      `import { expect } from "@unrift/core";\nexport const check = (n: number): void => expect(n).toMatchInlineSnapshot();\n`,
+    );
+    writeFileSync(
+      join(ws.dir, "b.spec.mjs"),
+      `import { it } from "@unrift/core";\nimport { check } from "./check.ts";\nit("b", () => check(3));\n`,
+    );
+    const first = ws.run();
+
+    expect([first.status, first.report.snapshots.inlineSkipped]).toEqual([
+      0,
+      [],
+    ]);
+    expect(ws.source()).toContain(
+      'toMatchInlineSnapshot(`\n  [\n    "string",\n    "function",\n  ]\n`)',
+    );
+    expect(readFileSync(join(ws.dir, "check.ts"), "utf8")).toContain(
+      "toMatchInlineSnapshot(`3`)",
+    );
+  });
+
   it("only writes inline snapshots it can place", () => {
     const ws = workspace("inline-misuse");
 

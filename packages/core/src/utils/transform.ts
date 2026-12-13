@@ -14,20 +14,19 @@ import {
 } from "node:fs";
 import os from "node:os";
 import { join, basename, extname, resolve, dirname, sep } from "node:path";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 
+import {
+  BUNDLE_META,
+  FILE_GLOBALS,
+  fileGlobalsPlugin,
+  withoutFileGlobals,
+} from "./fileGlobals.js";
 import {
   moduleMockCalls,
   moduleMockPlugin,
   PRELUDE,
 } from "./moduleMockPlugin.js";
-
-const injectedFilename = fileURLToPath(import.meta.url);
-const injectedDirname = dirname(injectedFilename);
-
-function resolveInjectedGlobals() {
-  return resolve(injectedDirname, "../injected/globals.js");
-}
 
 function ensureDir(dir: string) {
   mkdirSync(dir, { recursive: true });
@@ -35,6 +34,11 @@ function ensureDir(dir: string) {
 
 function hashString(input: string): string {
   return createHash("sha256").update(input).digest("hex").slice(0, 16);
+}
+
+/** A test file Unrift bundles before importing it, the rest load as they are. */
+export function isBundled(file: string): boolean {
+  return isTsLike(file);
 }
 
 function isTsLike(file: string): boolean {
@@ -516,12 +520,8 @@ export async function toImportUrl(
       packages: "external",
       external: ["@unrift/*", "@unrift/core", "@unrift/core/*"],
       absWorkingDir: projectRoot,
-      inject: [resolveInjectedGlobals()],
-      define: {
-        __dirname: "injectedDirname",
-        __filename: "injectedFilename",
-        require: "injectedRequire",
-      },
+      define: FILE_GLOBALS,
+      banner: { js: BUNDLE_META },
       sourcemap: "inline",
       sourcesContent: true,
       // An export no test imports would be dropped and never count as uncovered
@@ -531,16 +531,10 @@ export async function toImportUrl(
       // Mocks first, a mocked shared module is the mock
       plugins: [
         ...(mocks.calls.length > 0
-          ? [
-              moduleMockPlugin(
-                filePath,
-                source,
-                mocks,
-                resolveInjectedGlobals(),
-              ),
-            ]
+          ? [moduleMockPlugin(filePath, source, mocks)]
           : []),
         ...(shared.length > 0 ? [sharedPlugin(shared, sharedCommonJs)] : []),
+        fileGlobalsPlugin(),
       ],
     });
 
@@ -564,7 +558,10 @@ export async function toImportUrl(
     // never leaves a half-written file
     const tmp = `${outFile}.${process.pid}.${threadId}.tmp`;
 
-    writeFileSync(tmp, result.outputFiles[0].contents);
+    writeFileSync(
+      tmp,
+      withoutFileGlobals(result.outputFiles[0].text, realOutDir),
+    );
     renameSync(tmp, outFile);
   } catch (err) {
     const errors = (err as { errors?: Array<{ location?: { file: string } }> })

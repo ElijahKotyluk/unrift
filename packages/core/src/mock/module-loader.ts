@@ -8,9 +8,22 @@
  * mocks.
  */
 
+import { buildSync } from "esbuild";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import type { LoadHookSync, ResolveHookSync } from "node:module";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  dropPrologue,
+  lineStarts,
+  type RawSourceMap,
+  readInlineSourceMap,
+  shiftColumns,
+} from "../coverage/sourcemap.js";
+import { moduleFormat } from "../utils/moduleFormat.js";
+import { tsSpecifiers } from "../utils/tsSpecifiers.js";
 import { MOCKS_GLOBAL_KEY, MOCK_URL_PREFIX, registrations } from "./module.js";
 
 /**
@@ -123,7 +136,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   // Only imports, like module.register() hooks were. A require() inside a
   // package keeps the real module.
   if (context.conditions.includes("require")) {
-    const resolved = nextResolve(specifier, context);
+    const resolved = resolveLikeTypeScript(specifier, context, nextResolve);
 
     // Loaded with them all the same, a require() the import graph can't see
     noteLoad(resolved.url);
@@ -143,7 +156,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     };
   }
 
-  const resolved = nextResolve(specifier, context);
+  const resolved = resolveLikeTypeScript(specifier, context, nextResolve);
 
   if (!resolved.url.startsWith("file:")) return resolved;
 
@@ -169,16 +182,446 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   return resolved;
 };
 
+const TS = /\.[cm]?ts$/;
+/**
+ * Node only finds a file by its full name. A TypeScript file of the project
+ * that imports `./x` or `./x.js` for `x.ts` loads, like it does bundled.
+ */
+function resolveLikeTypeScript(
+  specifier: string,
+  context: Parameters<ResolveHookSync>[1],
+  nextResolve: Parameters<ResolveHookSync>[2],
+) {
+  try {
+    return nextResolve(specifier, context);
+  } catch (err) {
+    const parent = context.parentURL?.replace(/[?#].*$/, "") ?? "";
+
+    if (
+      !specifier.startsWith(".") ||
+      !TS.test(parent) ||
+      parent.includes("/node_modules/")
+    ) {
+      throw err;
+    }
+
+    for (const attempt of tsSpecifiers(specifier)) {
+      try {
+        return nextResolve(attempt, context);
+      } catch {
+        // The next one
+      }
+    }
+
+    throw err;
+  }
+}
+
+/** The nearest tsconfig.json, the bundle uses it too. */
+function tsconfigFor(path: string): string | undefined {
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
+    const found = join(dir, "tsconfig.json");
+
+    if (existsSync(found)) return found;
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+/**
+ * When the tsconfig and the ones it extends by path last changed. One a
+ * package gives doesn't change.
+ */
+function tsconfigStamp(path: string, seen = new Set<string>()): string {
+  if (seen.has(path)) return "";
+  seen.add(path);
+
+  let text;
+
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return "missing";
+  }
+
+  const stamp = String(statSync(path).mtimeMs);
+  const field = /"extends"\s*:\s*(\[[^\]]*\]|"[^"]*")/.exec(text)?.[1] ?? "";
+  const bases = [...field.matchAll(/"([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((spec) => spec.startsWith("."));
+
+  return [
+    stamp,
+    ...bases.map((spec) => {
+      const base = join(dirname(path), spec);
+
+      return tsconfigStamp(
+        existsSync(base) || base.endsWith(".json") ? base : `${base}.json`,
+        seen,
+      );
+    }),
+  ].join(",");
+}
+
+// By file, its last source and format: an edit replaces it
+const compiled = new Map<string, { key: string; code: string }>();
+// What each file was last compiled to
+const latest = new Map<string, string>();
+
+/**
+ * What Node runs for a TypeScript file of the project, with its inline
+ * source map, so coverage, errors and inline snapshots can map it back.
+ */
+export function compiledSource(path: string): string | undefined {
+  return latest.get(path);
+}
+
+/**
+ * Compiles a TypeScript file of the project like the bundle and Vitest do,
+ * not with Node's type stripping: an enum, a decorator or an import only
+ * used as a type works the same either way.
+ */
+function compile(
+  url: string,
+  source: string,
+  format: "module" | "commonjs",
+): string {
+  const path = fileURLToPath(url.replace(/[?#].*$/, ""));
+  const tsconfig = tsconfigFor(path);
+  // An edited tsconfig compiles it again, or one it extends
+  const key = createHash("sha256")
+    .update(
+      `${path}\0${format}\0${tsconfig ? tsconfigStamp(tsconfig) : ""}\0${source}`,
+    )
+    .digest("hex");
+  const last = compiled.get(path);
+  let code = last?.key === key ? last.code : undefined;
+
+  if (!code) {
+    let result;
+
+    try {
+      result = buildSync({
+        // Named by its own name, the map's source resolves from the file
+        stdin: {
+          // An ES module stays one: with its type imports dropped, one that
+          // uses this at its top level would be wrapped as CommonJS. At the
+          // end, no line or column moves.
+          contents: format === "module" ? `${source}\nexport {};\n` : source,
+          sourcefile: basename(path),
+          resolveDir: dirname(path),
+          loader: "ts",
+        },
+        absWorkingDir: dirname(path),
+        bundle: false,
+        write: false,
+        format: format === "module" ? "esm" : "cjs",
+        platform: "node",
+        target: "node22",
+        sourcemap: "inline",
+        sourcesContent: true,
+        tsconfig,
+        logLevel: "silent",
+      });
+    } catch (err) {
+      // Where in the file, like Node says it
+      const first = (
+        err as {
+          errors?: Array<{
+            text: string;
+            location?: { line: number; column: number } | null;
+          }>;
+        }
+      ).errors?.[0];
+
+      if (!first) throw err;
+
+      const at = first.location
+        ? `:${first.location.line}:${first.location.column + 1}`
+        : "";
+
+      throw new SyntaxError(`${path}${at}: ${first.text}`);
+    }
+
+    code = withMap(result.outputFiles[0].text, (map) => ({
+      ...map,
+      // The file as it is, without the marker: inline snapshots check it
+      sourcesContent: [source],
+      // Its exports aren't a line or function of the file, for coverage
+      mappings:
+        format === "commonjs" ? dropPrologue(map.mappings) : map.mappings,
+    }));
+
+    compiled.set(path, { key, code });
+  }
+
+  // Each time, it goes by the files there are now
+  if (format === "commonjs") code = requireByName(code, dirname(path));
+
+  latest.set(path, code);
+
+  return code;
+}
+
+/**
+ * A relative require() in compiled CommonJS, by the name of the TypeScript
+ * file it finds: Node 22 doesn't take the resolve hook's answer for a
+ * require() in a file the hook gave the source of. Only one Node's own
+ * CommonJS lookup can't find.
+ */
+function requireByName(code: string, dir: string): string {
+  const starts = lineStarts(code);
+  const shifts: Array<{ line: number; column: number; by: number }> = [];
+  const isCode = codeAt(code);
+
+  // esbuild renames a require the file binds, to require2, except where a
+  // direct eval could see it. Then a require( may be the file's own.
+  const inCode = (re: RegExp) =>
+    [...code.matchAll(re)].some((m) => isCode(m.index));
+
+  if (
+    inCode(/(?<![\w$.])eval\s*\(/g) &&
+    inCode(/(?<![\w$.])require(?![\w$]|\s*[(.])/g)
+  ) {
+    return code;
+  }
+
+  const out = code.replace(
+    // Not a method, x.require("./a") is some other function
+    /(?<![\w$.])require\((["'])(\.\.?\/[^"']+)\1\)/g,
+    (call, quote: string, spec: string, offset: number) => {
+      // Not in a string, a template or a comment
+      if (!isCode(offset)) return call;
+
+      const plain = [
+        spec,
+        `${spec}.js`,
+        `${spec}.json`,
+        `${spec}/index.js`,
+        `${spec}/package.json`,
+      ];
+
+      // A folder by its name alone is no file, its index.ts may be
+      if (plain.some((name) => isFile(join(dir, name)))) return call;
+
+      const found = tsSpecifiers(spec).find((name) =>
+        existsSync(join(dir, name)),
+      );
+
+      if (!found) return call;
+
+      // What comes after the name on its line moves, so does its map
+      const end = offset + call.length - 2;
+      let line = starts.length - 1;
+
+      while (starts[line] > end) line--;
+
+      shifts.push({
+        line,
+        column: end - starts[line],
+        by: found.length - spec.length,
+      });
+
+      return `require(${quote}${found}${quote})`;
+    },
+  );
+
+  return shifts.length
+    ? withMap(out, (map) => ({
+        ...map,
+        mappings: shiftColumns(map.mappings, shifts),
+      }))
+    : out;
+}
+
+/**
+ * Whether an offset of `code` is code, not in a string, a template's text,
+ * a comment or a regex. Good enough for what esbuild writes.
+ */
+function codeAt(code: string): (offset: number) => boolean {
+  const text: Array<[number, number]> = [];
+  // The ${ of each template the code is in, by its brace depth
+  const templates: number[] = [];
+  let depth = 0;
+  let i = 0;
+  let last = "";
+
+  const skip = (from: number, end: (at: number) => number) => {
+    const to = end(from);
+
+    text.push([from, to]);
+    i = to;
+  };
+
+  const quoted = (quote: string) => (from: number) => {
+    let at = from + 1;
+
+    while (at < code.length && code[at] !== quote && code[at] !== "\n") {
+      at += code[at] === "\\" ? 2 : 1;
+    }
+
+    return at + 1;
+  };
+
+  // Up to its end or a ${, the template goes on after the matching }
+  const template = (from: number) => {
+    let at = from;
+
+    while (at < code.length && code[at] !== "`") {
+      if (code[at] === "\\") at += 2;
+      else if (code[at] === "$" && code[at + 1] === "{") return at;
+      else at++;
+    }
+
+    return at + 1;
+  };
+
+  const startTemplate = (from: number) => {
+    const end = template(from + 1);
+
+    text.push([from, end]);
+    i = end;
+
+    if (code[end] === "$") {
+      templates.push(depth);
+      depth++;
+      i = end + 2;
+    }
+  };
+
+  while (i < code.length) {
+    const c = code[i];
+
+    if (c === "/" && code[i + 1] === "/") {
+      skip(i, (from) => {
+        const nl = code.indexOf("\n", from);
+
+        return nl === -1 ? code.length : nl;
+      });
+    } else if (c === "/" && code[i + 1] === "*") {
+      skip(i, (from) => {
+        const close = code.indexOf("*/", from + 2);
+
+        return close === -1 ? code.length : close + 2;
+      });
+    } else if (c === "/" && /^$|[(,=:[!&|?{};+\-*%<>~^]$/.test(last)) {
+      skip(i, (from) => {
+        let at = from + 1;
+        let inClass = false;
+
+        while (at < code.length && code[at] !== "\n") {
+          if (code[at] === "\\") at++;
+          else if (code[at] === "[") inClass = true;
+          else if (code[at] === "]") inClass = false;
+          else if (code[at] === "/" && !inClass) break;
+          at++;
+        }
+
+        return at + 1;
+      });
+      last = "/";
+    } else if (c === '"' || c === "'") {
+      skip(i, quoted(c));
+      last = c;
+    } else if (c === "`") {
+      startTemplate(i);
+      last = "`";
+    } else if (c === "}" && templates.at(-1) === depth - 1) {
+      // Back in the template's text
+      templates.pop();
+      depth--;
+      startTemplate(i);
+      last = "`";
+    } else {
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      if (!/\s/.test(c)) last = c;
+      i++;
+    }
+  }
+
+  return (offset) => !text.some(([from, to]) => offset >= from && offset < to);
+}
+
+/** Code with its inline source map changed. */
+function withMap(
+  code: string,
+  change: (map: RawSourceMap) => RawSourceMap & { sourcesContent?: string[] },
+): string {
+  const map = readInlineSourceMap(code);
+
+  if (!map) return code;
+
+  const mapped = change(map);
+
+  return code.replace(
+    /base64,[A-Za-z0-9+/=]+\s*$/,
+    `base64,${Buffer.from(JSON.stringify(mapped)).toString("base64")}\n`,
+  );
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Generates the source for a `unrift-mock:` URL. */
+/**
+ * ES module or CommonJS, for a TypeScript file of the project: Node would
+ * strip it to tell, when its package has no type, and fail on an enum.
+ */
+function tsFormat(url: string): "module" | "commonjs" | null {
+  const bare = url.replace(/[?#].*$/, "");
+
+  if (
+    !bare.startsWith("file:") ||
+    bare.includes("/node_modules/") ||
+    !TS.test(bare)
+  ) {
+    return null;
+  }
+
+  return moduleFormat(fileURLToPath(bare));
+}
+
 export const load: LoadHookSync = (url, context, nextLoad) => {
   if (!url.startsWith(MOCK_URL_PREFIX)) {
-    const loaded = nextLoad(url, context);
+    const ts = tsFormat(url);
+    const loaded = nextLoad(
+      url,
+      ts ? { ...context, format: `${ts}-typescript` } : context,
+    );
 
     if (
       url.startsWith("file:") &&
       (loaded.format === "commonjs" || loaded.format === "commonjs-typescript")
     ) {
       commonJs.add(fileURLToPath(url.replace(/[?#].*$/, "")));
+    }
+
+    if (
+      url.startsWith("file:") &&
+      !url.includes("/node_modules/") &&
+      (loaded.format === "module-typescript" ||
+        loaded.format === "commonjs-typescript")
+    ) {
+      // Node takes a string, a Buffer or another view of bytes
+      const source =
+        typeof loaded.source === "string"
+          ? loaded.source
+          : loaded.source
+            ? new TextDecoder().decode(loaded.source)
+            : "";
+      const format =
+        loaded.format === "module-typescript" ? "module" : "commonjs";
+
+      return {
+        format,
+        source: compile(url, source, format),
+        shortCircuit: true,
+      };
     }
 
     return loaded;

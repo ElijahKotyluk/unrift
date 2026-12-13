@@ -330,6 +330,10 @@ export function toFileCoverage(
       if (bundles.has(script.url)) {
         code = readFileSync(path, "utf8");
         points = bundlePoints(code, path, wanted);
+      } else if (script.source) {
+        // Compiled, mapped back like a bundle
+        code = script.source;
+        points = bundlePoints(code, path, wanted);
       } else {
         const file = bundlePaths.has(path) ? null : wanted(path);
 

@@ -16,6 +16,8 @@
  *     reads back from `globalThis.__unriftMocks`.
  */
 
+import { isAbsolute } from "node:path";
+import { fileScope } from "../context.js";
 import { activeRestorers, spy } from "./spy.js";
 
 // The registries below are per thread, a worker thread installs its own hooks
@@ -157,6 +159,18 @@ export function doMock(spec: string, factory: ModuleFactory): void {
     throw new Error(
       "mock.doMock() requires the Unrift CLI loader to be installed. " +
         "Run tests via the `unrift` binary (or `node bin/unrift.mjs`), not raw `node`.",
+    );
+  }
+
+  // A bundled test has its own files in the bundle, an import() of one never
+  // reaches the module hooks
+  if (
+    fileScope.getStore()?.bundled &&
+    (spec.startsWith(".") || spec.startsWith("file:") || isAbsolute(spec))
+  ) {
+    throw new Error(
+      `mock.doMock("${spec}"): doMock mocks packages and built-ins. ` +
+        `For a file of your own use mock.module("${spec}", factory).`,
     );
   }
 
