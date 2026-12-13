@@ -9,13 +9,13 @@ Versions are `@unrift/core` / `unrift`.
 - Breaking: in the test dir, watch mode reruns for a test file, a snapshot, a file the last run used, a new code file like Jest, or one that was there when a run started, a fixture a test reads say. A new data file doesn't rerun until a run uses it. A file a test makes and removes never reruns, before a late macOS event for one could, and a delete reported twice could be missed
 - Watch mode doesn't rerun for what an editor or the OS writes in the test dir, like Vim's swap files or `.DS_Store`
 - Watch mode tells unrift's own writes in a test dir that's a link, an inline snapshot didn't rerun once more
+- Watch mode tells your edit to a file unrift wrote, like a `.snap`, by its content too. On a file system that keeps times to the second, a same-size edit right after the write looked like unrift's own and didn't rerun
 - A TypeScript file of the project Node loads, like one a `matchers` module imports, is compiled with esbuild like a bundle and like Vitest, not left to Node's type stripping. An `enum`, a `namespace`, a decorator or an import only used as a type works. Coverage maps it back to its lines. An import, or a `require()`, without an extension, or with `.js` for a `.ts` file, finds it from one
 - An error's stack points at the TypeScript line, a bundled test's too, not the bundle in a temp folder
 - With workers, output written while a file runs is that file's, like Vitest with `isolate: false`. Before, it went to the file whose code started the work, so a pooled connection an earlier file opened printed with that file and a note that it was late
 - The CLI takes `--flag=value` and combined short flags like `-bu`. Before, `--workers=2` or `--config=x` was read as the file pattern. A flag it doesn't know is an error, not the pattern, and `--timeout` and `--workers` must be whole numbers
 - In a bundled test, like a `.ts` one, each file gets its own `__dirname`, `__filename`, `import.meta.url`, `import.meta.dirname` and `require`. Before, they all pointed at the bundle in a temp folder, so `require("./x")`, `join(__dirname, ...)` and `new URL("./x", import.meta.url)` looked in the wrong place. Same for the config file
 - `mock.doMock` of a file of your own in a TypeScript test throws and says to use `mock.module`. Before, the `import()` after it quietly got the real file
-- Watch mode tells your edit to a file unrift wrote, like a `.snap`, by its content too. On a file system that keeps times to the second, a same-size edit right after the write looked like unrift's own and didn't rerun
 
 ## 0.11.2 / 0.12.2 - 2026-11-26
 
