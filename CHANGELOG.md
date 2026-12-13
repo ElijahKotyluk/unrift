@@ -14,6 +14,7 @@ Versions are `@unrift/core` / `unrift`.
 - With workers, output written while a file runs is that file's, like Vitest with `isolate: false`. Before, it went to the file whose code started the work, so a pooled connection an earlier file opened printed with that file and a note that it was late
 - The CLI takes `--flag=value` and combined short flags like `-bu`. Before, `--workers=2` or `--config=x` was read as the file pattern. A flag it doesn't know is an error, not the pattern, and `--timeout` and `--workers` must be whole numbers
 - In a bundled test, like a `.ts` one, each file gets its own `__dirname`, `__filename`, `import.meta.url`, `import.meta.dirname` and `require`. Before, they all pointed at the bundle in a temp folder, so `require("./x")`, `join(__dirname, ...)` and `new URL("./x", import.meta.url)` looked in the wrong place. Same for the config file
+- `mock.doMock` of a file of your own in a TypeScript test throws and says to use `mock.module`. Before, the `import()` after it quietly got the real file
 
 ## 0.11.2 / 0.12.2 - 2026-11-26
 

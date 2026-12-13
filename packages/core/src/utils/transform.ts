@@ -31,6 +31,11 @@ function hashString(input: string): string {
   return createHash("sha256").update(input).digest("hex").slice(0, 16);
 }
 
+/** A test file Unrift bundles before importing it, the rest load as they are. */
+export function isBundled(file: string): boolean {
+  return isTsLike(file);
+}
+
 function isTsLike(file: string): boolean {
   return (
     file.endsWith(".ts") ||

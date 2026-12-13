@@ -84,6 +84,8 @@ os.platform(); // "linux-mocked"
 
 The factory runs once, each `doMock` of the same spec gives a fresh module. `mock.restoreAll()` removes `doMock` mocks, and `mock.listMockedSpecs()` lists them.
 
+In a TypeScript test, `doMock` of a file of your own, like `"./db.ts"`, throws. The file is bundled into the test, so `import()` never gets to the mock. Use `mock.module` for it.
+
 ### mock.fromModule
 
 `mock.fromModule(spec)` loads the real module, replaces every function export with a spy and mocks the module with the result. Other exports stay as they are.
