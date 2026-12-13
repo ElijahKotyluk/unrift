@@ -133,6 +133,115 @@ it("hello", () => expect(hello("x")).toBe("hi x"));
     expect(plain.functions).toMatchObject({ covered: 1, total: 1 });
   });
 
+  it("maps TypeScript Node loads, compiled, back to its lines", () => {
+    const ws = workspace("compiled", {
+      "src/math.ts": MATH,
+      // CommonJS, its exports go above the code
+      "src/math.cts": MATH,
+      // Not bundled: Node loads them, unrift compiles them
+      "test/a.spec.mjs": `import { it, expect } from "@unrift/core";
+import { add, sign } from "../src/math.ts";
+import cjs from "../src/math.cts";
+it("adds", () => {
+  expect(add(1, 2)).toBe(3);
+  expect(sign(1)).toBe("pos");
+  expect(cjs.add(1, 2)).toBe(3);
+  expect(cjs.sign(1)).toBe("pos");
+});
+`,
+    });
+
+    const { status, report } = ws.run("--coverage");
+
+    expect(status).toBe(0);
+
+    // The same as bundled
+    for (const name of ["src/math.ts", "src/math.cts"]) {
+      const math = fileIn(report, name)!;
+
+      expect(math.uncoveredLines).toEqual([12, 13, 16, 17, 18, 19]);
+      expect(math.lines).toMatchObject({ covered: 8, total: 14 });
+      expect(math.functions).toMatchObject({ covered: 2, total: 3 });
+      expect(math.branches).toMatchObject({ covered: 0, total: 1 });
+    }
+  });
+
+  it("points errors at TypeScript lines, compiled or bundled", () => {
+    const ws = workspace("compiled-error", {
+      // Blank lines and a type esbuild drops, the throw stays on line 7
+      "src/boom.ts": `// boom
+
+export interface Opts { loud: boolean }
+
+export function boom(): never {
+
+  throw new Error("boom");
+}
+`,
+      "src/broken.ts": `// broken
+export const y = ;
+`,
+      // Its require() gets the name kind/index.ts, the call after it keeps its column
+      "src/req.cts": `export const req = (): number => require("./kind").boom(1, 2);
+`,
+      "src/kind/index.ts": `export const boom = (a: number, b: number): never => {
+  throw new Error("kind" + (a + b));
+};
+`,
+      // Node loads these .ts files, unrift compiles them
+      "test/a.spec.mjs": `import { it } from "@unrift/core";
+import { boom } from "../src/boom.ts";
+it("throws", () => boom());
+`,
+      "test/c.spec.mjs": `import { it } from "@unrift/core";
+import { y } from "../src/broken.ts";
+it("never", () => void y);
+`,
+      "test/d.spec.mjs": `import { it } from "@unrift/core";
+import { req } from "../src/req.cts";
+it("throws", () => req());
+`,
+      // Bundled, its bundle is cached under node_modules
+      "test/b.spec.ts": `import { it } from "@unrift/core";
+type T = number;
+
+it("throws", () => {
+  throw new Error("bundled" + (1 as T));
+});
+`,
+    });
+
+    // Where a project's bundles go, unrift's own go to the temp folder
+    const cache = process.env.UNRIFT_CACHE_DIR;
+
+    process.env.UNRIFT_CACHE_DIR = join(
+      ws.dir,
+      "cache",
+      "node_modules",
+      ".unrift",
+    );
+
+    let report;
+
+    try {
+      ({ report } = ws.run());
+    } finally {
+      if (cache === undefined) delete process.env.UNRIFT_CACHE_DIR;
+      else process.env.UNRIFT_CACHE_DIR = cache;
+    }
+
+    const stack = (file: string) =>
+      report.results.find((r: { description: string }) =>
+        r.description.includes(file),
+      ).error.stack as string;
+    const dir = ws.dir.replace(/\\/g, "/");
+
+    expect(stack("a.spec.mjs")).toContain("src/boom.ts:7:");
+    expect(stack("b.spec.ts")).toContain("test/b.spec.ts:5:");
+    expect(stack("c.spec.mjs")).toContain(`${dir}/src/broken.ts:2:`);
+    expect(stack("d.spec.mjs")).toContain("src/req.cts:1:52)");
+  });
+
   it("maps lines from before inline snapshots were written", () => {
     // Plain JS, so coverage reads it from disk after the run
     const ws = workspace("inline", {
