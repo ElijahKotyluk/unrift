@@ -401,6 +401,38 @@ it("slow", () => new Promise((r) => setTimeout(r, 1000)));
     }
   }, 15000);
 
+  it("reruns for a same-size edit to its inline snapshot in a test dir that's a link", async () => {
+    const ws = workspace("linked-inline-same-stamp", {
+      "unrift.config.ts": `export default { testDir: "test" };\n`,
+      "real-tests/a.spec.ts": `import { it, expect } from "@unrift/core";\nit("a", () => expect(1).toMatchInlineSnapshot());\n`,
+    });
+
+    symlinkSync(join(ws.dir, "real-tests"), join(ws.dir, "test"));
+    // unrift writes it by its real path, the watcher reports the link
+    const spec = join(ws.dir, "test/a.spec.ts");
+    const w = watch(ws.dir);
+    const second = new Date(Math.floor(Date.now() / 1000) * 1000 - 5000);
+
+    try {
+      expect(await w.waitFor(() => w.out.text.includes("for changes"))).toBe(
+        true,
+      );
+
+      utimesSync(spec, second, second);
+      expect(await w.waitFor(() => w.reruns() === 1)).toBe(true);
+      await w.waitFor(() => w.out.text.split("for changes").length === 3);
+      // After the checks that follow a run
+      await sleep(2000);
+
+      // Same size, same time, other content
+      writeFileSync(spec, readFileSync(spec, "utf8").replace("`1`", "`2`"));
+      utimesSync(spec, second, second);
+      expect(await w.waitFor(() => w.reruns() === 2)).toBe(true);
+    } finally {
+      w.kill();
+    }
+  }, 15000);
+
   it("doesn't rerun for a snapshot a worker writes during the run", async () => {
     const ws = workspace("worker-snap", {
       "unrift.config.ts": `export default { testDir: "test" };\n`,

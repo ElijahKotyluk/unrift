@@ -88,9 +88,17 @@ export function addWrites(entries: Array<[string, string]>): void {
  * that too.
  */
 export function stampIfWritten(path: string): string | undefined {
-  const full = resolve(path);
+  const given = resolve(path);
 
-  return written.has(full) ? stamp(full) : undefined;
+  if (written.has(given)) return stamp(given);
+  // Nothing written, no path to look up
+  if (written.size === 0) return undefined;
+
+  // An inline snapshot is written by the test's real path, a watcher on a
+  // linked test dir reports the link
+  const real = realPath(given);
+
+  return real !== given && written.has(real) ? stamp(real) : undefined;
 }
 
 /** Whether `path` is as unrift left it. */
