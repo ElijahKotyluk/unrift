@@ -14,20 +14,14 @@ import {
 } from "node:fs";
 import os from "node:os";
 import { join, basename, extname, resolve, dirname, sep } from "node:path";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 
+import { FILE_GLOBALS, fileGlobalsPlugin } from "./fileGlobals.js";
 import {
   moduleMockCalls,
   moduleMockPlugin,
   PRELUDE,
 } from "./moduleMockPlugin.js";
-
-const injectedFilename = fileURLToPath(import.meta.url);
-const injectedDirname = dirname(injectedFilename);
-
-function resolveInjectedGlobals() {
-  return resolve(injectedDirname, "../injected/globals.js");
-}
 
 function ensureDir(dir: string) {
   mkdirSync(dir, { recursive: true });
@@ -516,12 +510,7 @@ export async function toImportUrl(
       packages: "external",
       external: ["@unrift/*", "@unrift/core", "@unrift/core/*"],
       absWorkingDir: projectRoot,
-      inject: [resolveInjectedGlobals()],
-      define: {
-        __dirname: "injectedDirname",
-        __filename: "injectedFilename",
-        require: "injectedRequire",
-      },
+      define: FILE_GLOBALS,
       sourcemap: "inline",
       sourcesContent: true,
       // An export no test imports would be dropped and never count as uncovered
@@ -531,16 +520,10 @@ export async function toImportUrl(
       // Mocks first, a mocked shared module is the mock
       plugins: [
         ...(mocks.calls.length > 0
-          ? [
-              moduleMockPlugin(
-                filePath,
-                source,
-                mocks,
-                resolveInjectedGlobals(),
-              ),
-            ]
+          ? [moduleMockPlugin(filePath, source, mocks)]
           : []),
         ...(shared.length > 0 ? [sharedPlugin(shared, sharedCommonJs)] : []),
+        fileGlobalsPlugin(),
       ],
     });
 
