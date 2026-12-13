@@ -702,18 +702,24 @@ for (let i = 0; i < 2; i++) {
       join(dir, "lib/side.ts"),
       `import { Shape } from "../types.ts";\n(globalThis as { esm?: boolean }).esm = (this as unknown) === undefined;\nlet s: Shape | undefined;\nvoid s;\n`,
     );
+    // A require of its own a direct eval keeps by name, esbuild renames it
+    // otherwise
+    writeFileSync(
+      join(dir, "lib/evals.ts"),
+      `function own(require: (s: string) => string) {\n  eval("");\n  return require("./kind");\n}\nexports.e = own((s) => s);\n`,
+    );
     // A folder by name, its index.ts
     mkdirSync(join(dir, "lib/utils"));
     writeFileSync(join(dir, "lib/utils/index.ts"), `exports.u = 1;\n`);
     writeFileSync(join(dir, "lib/a.ts"), `exports.u = require("./utils").u;\n`);
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport "./lib/side.ts";\nimport { state } from "./state.ts";\nbeforeEach(() => {\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, (globalThis as { esm?: boolean }).esm, cjs.m, cjs.s];\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport evals from "./lib/evals.ts";\nimport "./lib/tla.ts";\nimport "./lib/side.ts";\nimport { state } from "./state.ts";\nbeforeEach(() => {\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, (globalThis as { esm?: boolean }).esm, cjs.m, cjs.s, evals.e];\n});\n`,
     );
     // The same state.ts the hook counts in
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nit("a", () => expect([state.n, state.kind, state.label]).toEqual([1, "a", "l"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, true, "./kind", \`require('./kind')require("./kind") require('./kind')\`]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nit("a", () => expect([state.n, state.kind, state.label]).toEqual([1, "a", "l"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, true, "./kind", \`require('./kind')require("./kind") require('./kind')\`, "./kind"]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {

@@ -373,6 +373,18 @@ function requireByName(code: string, dir: string): string {
   const shifts: Array<{ line: number; column: number; by: number }> = [];
   const isCode = codeAt(code);
 
+  // esbuild renames a require the file binds, to require2, except where a
+  // direct eval could see it. Then a require( may be the file's own.
+  const inCode = (re: RegExp) =>
+    [...code.matchAll(re)].some((m) => isCode(m.index));
+
+  if (
+    inCode(/(?<![\w$.])eval\s*\(/g) &&
+    inCode(/(?<![\w$.])require(?![\w$]|\s*[(.])/g)
+  ) {
+    return code;
+  }
+
   const out = code.replace(
     // Not a method, x.require("./a") is some other function
     /(?<![\w$.])require\((["'])(\.\.?\/[^"']+)\1\)/g,
