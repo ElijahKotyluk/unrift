@@ -82,6 +82,17 @@ export function addWrites(entries: Array<[string, string]>): void {
   for (const [path, value] of entries) written.set(path, value);
 }
 
+/**
+ * Its stamp with its content, for a file unrift wrote, by the path it wrote
+ * or its real one. Watch mode tells a same-size edit in the same second by
+ * that too.
+ */
+export function stampIfWritten(path: string): string | undefined {
+  const full = resolve(path);
+
+  return written.has(full) ? stamp(full) : undefined;
+}
+
 /** Whether `path` is as unrift left it. */
 export function isOwnWrite(path: string): boolean {
   // By the path given, or its real one: a write is noted by the path it

@@ -48,7 +48,7 @@ import {
 } from "./coverage/report.js";
 
 import { normalizePath } from "./utils/normalizePath.js";
-import { isOwnWrite } from "./utils/ownWrites.js";
+import { isOwnWrite, stampIfWritten } from "./utils/ownWrites.js";
 import { resolveImport } from "./utils/moduleMockPlugin.js";
 import { safeRegExp, isGlobPattern, globToRegex } from "./utils/helpers.js";
 import { TaskStatus } from "./types.js";
@@ -1304,7 +1304,8 @@ export async function watchTestsCLI(options: RunnerOptions = {}) {
         return `${own.mtimeMs}:link:${realpathSync.native(path)}`;
       }
 
-      return `${st.mtimeMs}:${st.size}`;
+      // A snapshot, say, by its content too, like its own-write check
+      return stampIfWritten(path) ?? `${st.mtimeMs}:${st.size}`;
     } catch {
       return "missing";
     }
