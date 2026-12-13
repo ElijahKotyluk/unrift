@@ -133,6 +133,28 @@ it("hello", () => expect(hello("x")).toBe("hi x"));
     expect(plain.functions).toMatchObject({ covered: 1, total: 1 });
   });
 
+  it("doesn't count the globals unrift gives a bundled file as its code", () => {
+    const ws = workspace("globals", {
+      "src/where.ts": `export const where = import.meta.url;
+export function used() {
+  return 1;
+}
+`,
+      "test/a.spec.ts": `import { it, expect } from "@unrift/core";
+import { used } from "../src/where";
+it("uses", () => expect(used()).toBe(1));
+`,
+    });
+
+    const { status, report } = ws.run("--coverage");
+
+    expect(status).toBe(0);
+    expect(fileIn(report, "src/where.ts")!.functions).toMatchObject({
+      covered: 1,
+      total: 1,
+    });
+  });
+
   it("maps TypeScript Node loads, compiled, back to its lines", () => {
     const ws = workspace("compiled", {
       "src/math.ts": MATH,

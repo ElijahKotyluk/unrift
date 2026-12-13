@@ -6,4 +6,5 @@ export const meta = {
   dirname,
   filename: own.filename,
   resolved: import.meta.resolve("./data.cjs"),
+  parent: import.meta.resolve(".."),
 };

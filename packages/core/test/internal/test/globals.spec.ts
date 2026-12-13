@@ -43,6 +43,7 @@ it("gives each bundled file its own __dirname, import.meta and require", () => {
       dirname: fixtures,
       filename: join(fixtures, "meta.ts"),
       resolved: pathToFileURL(join(fixtures, "data.cjs")).href,
+      parent: pathToFileURL(join(fixtures, "..", "/")).href,
     },
     pathToFileURL(join(fixtures, "spaced.ts")).href,
   ]);

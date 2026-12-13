@@ -216,7 +216,7 @@ export function dropPrologue(mappings: string): string {
 /**
  * Moves the original columns of one source's line: for text put into that
  * source before it was compiled, at `column`, `by` long. What points into
- * the text points at where it was put.
+ * the text maps to nothing, so coverage doesn't count it as the file's.
  */
 export function removeFromSource(
   mappings: string,
@@ -261,7 +261,9 @@ export function removeFromSource(
             let col = at[2];
 
             if (at[0] === source && at[1] === line && col >= column) {
-              col = col >= column + by ? col - by : column;
+              if (col < column + by) return out.map(writeVlq).join("");
+
+              col -= by;
             }
 
             out.push(at[0] - written[0], at[1] - written[1], col - written[2]);

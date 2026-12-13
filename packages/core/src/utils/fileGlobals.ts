@@ -37,7 +37,7 @@ function declarations(path: string, withRequire: boolean): string {
     `var __unrift_filename = ${JSON.stringify(path)};`,
     `var __unrift_url = ${JSON.stringify(pathToFileURL(path).href)};`,
     // A relative resolve() from the file, not the bundle
-    `var __unrift_meta = { ...__unrift_bundle_meta, url: __unrift_url, dirname: __unrift_dirname, filename: __unrift_filename, resolve: (s) => /^(\\.{0,2}\\/|file:)/.test(s) ? new URL(s, __unrift_url).href : __unrift_bundle_meta.resolve(s) };`,
+    `var __unrift_meta = { ...__unrift_bundle_meta, url: __unrift_url, dirname: __unrift_dirname, filename: __unrift_filename, resolve: (s) => /^(\\.{1,2}(\\/|$)|\\/|file:)/.test(s) ? new URL(s, __unrift_url).href : __unrift_bundle_meta.resolve(s) };`,
   ];
 
   // A call, so bundling keeps it even when nothing uses it. The global
