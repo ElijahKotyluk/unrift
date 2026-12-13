@@ -31,6 +31,8 @@ The first positional argument is a regex pattern to filter test files by path. U
 | `-v, --version` | Show version |
 | `-h, --help` | Show help |
 
+A value goes after a space or an `=`, `--workers 4` or `--workers=4`. Short flags combine, `-bu`. A flag Unrift doesn't know is an error.
+
 ## Examples
 
 ```bash

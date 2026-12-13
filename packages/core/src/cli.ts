@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs as parseCliArgs } from "node:util";
 import { registerModuleLoader } from "./mock/register-loader.js";
 import { runTestsCLI, watchTestsCLI } from "./runner.js";
 import { safeRegExp } from "./utils/helpers.js";
@@ -71,178 +72,94 @@ Examples:
 `);
 }
 
+// node:util's parseArgs takes `--flag value`, `--flag=value` and grouped short
+// flags like `-bu`, and rejects a flag it doesn't know instead of reading it
+// as the file pattern
 function parseArgs(argv: string[]) {
-  let configPath: string | undefined;
-  let pattern: RegExp | undefined;
-  let grep: RegExp | undefined;
+  const { values, positionals } = parseCliArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
+      config: { type: "string", short: "c" },
+      grep: { type: "string", short: "g" },
+      bail: { type: "boolean", short: "b" },
+      debug: { type: "boolean", short: "d" },
+      list: { type: "boolean", short: "l" },
+      json: { type: "boolean", short: "j" },
+      timeout: { type: "string", short: "t" },
+      workers: { type: "string" },
+      watch: { type: "boolean", short: "w" },
+      "update-snapshots": { type: "boolean", short: "u" },
+      coverage: { type: "boolean" },
+      "coverage-reporter": { type: "string", multiple: true },
+      "cache-clean": { type: "boolean" },
+      "clear-cache": { type: "boolean" },
+    },
+  });
+
+  if (values.config === "") throw new Error("--config requires a path");
+  if (values.grep === "") throw new Error("--grep requires a pattern");
+
   let timeoutMs: number | undefined;
-  let workers: number | undefined;
-  let bail: boolean | undefined;
-  let debug = false;
-  let help = false;
-  let showVersion = false;
-  let list = false;
-  let json = false;
-  let cacheClean = false;
-  let watch = false;
-  let updateSnapshots = false;
-  let coverage = false;
-  let coverageReporters: string[] | undefined;
 
-  const rest: string[] = [];
-
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-
-    if (a === "--help" || a === "-h") {
-      help = true;
-      continue;
+  if (values.timeout !== undefined) {
+    if (!/^\d+$/.test(values.timeout)) {
+      throw new Error(`Invalid timeout: ${values.timeout}`);
     }
 
-    if (a === "--version" || a === "-v") {
-      showVersion = true;
-      continue;
-    }
-
-    if (a === "--config" || a === "-c") {
-      const next = argv[i + 1];
-
-      if (!next) throw new Error(`${a} requires a path`);
-
-      configPath = next;
-      i++;
-
-      continue;
-    }
-
-    if (a === "--grep" || a === "-g") {
-      const next = argv[i + 1];
-
-      if (!next) throw new Error(`${a} requires a pattern`);
-
-      grep = safeRegExp(next);
-      i++;
-
-      continue;
-    }
-
-    if (a === "--bail" || a === "-b") {
-      bail = true;
-
-      continue;
-    }
-
-    if (a === "--debug" || a === "-d") {
-      debug = true;
-
-      continue;
-    }
-
-    if (a === "--list" || a === "-l") {
-      list = true;
-
-      continue;
-    }
-
-    if (a === "--json" || a === "-j") {
-      json = true;
-
-      continue;
-    }
-
-    if (a === "--timeout" || a === "-t") {
-      const next = argv[i + 1];
-
-      if (!next) throw new Error(`${a} requires a value in milliseconds`);
-
-      timeoutMs = parseInt(next, 10);
-
-      if (Number.isNaN(timeoutMs)) throw new Error(`Invalid timeout: ${next}`);
-
-      i++;
-
-      continue;
-    }
-
-    if (a === "--workers") {
-      const next = argv[i + 1];
-
-      if (!next) throw new Error(`${a} requires a number`);
-
-      workers = Number(next);
-
-      if (!Number.isInteger(workers) || workers < 1) {
-        throw new Error(
-          `Invalid workers: ${next}, use a whole number of 1 or more`,
-        );
-      }
-
-      i++;
-
-      continue;
-    }
-
-    if (a === "--watch" || a === "-w") {
-      watch = true;
-
-      continue;
-    }
-
-    if (a === "--update-snapshots" || a === "-u") {
-      updateSnapshots = true;
-
-      continue;
-    }
-
-    if (a === "--coverage") {
-      coverage = true;
-
-      continue;
-    }
-
-    if (a === "--coverage-reporter") {
-      const next = argv[i + 1];
-
-      if (!next) throw new Error(`${a} requires a reporter name`);
-
-      // A reporter turns coverage on, it's no use without it
-      coverage = true;
-      coverageReporters = [...(coverageReporters ?? []), ...next.split(",")];
-      i++;
-
-      continue;
-    }
-
-    if (a === "--cache-clean" || a === "--clear-cache") {
-      cacheClean = true;
-
-      continue;
-    }
-
-    // First non-flag arg is pattern
-    rest.push(a);
+    timeoutMs = Number(values.timeout);
   }
 
-  if (rest[0]) pattern = safeRegExp(rest[0]);
+  let workers: number | undefined;
+
+  if (values.workers !== undefined) {
+    workers = Number(values.workers);
+
+    if (!/^\d+$/.test(values.workers) || workers < 1) {
+      throw new Error(
+        `Invalid workers: ${values.workers}, use a whole number of 1 or more`,
+      );
+    }
+  }
+
+  const reporters = values["coverage-reporter"]?.flatMap((r) => r.split(","));
+
+  if (reporters?.some((r) => r === "")) {
+    throw new Error("--coverage-reporter requires a reporter name");
+  }
 
   return {
-    configPath,
-    pattern,
-    grep,
+    configPath: values.config,
+    // First non-flag arg is the file pattern
+    pattern: positionals[0] ? safeRegExp(positionals[0]) : undefined,
+    grep: values.grep === undefined ? undefined : safeRegExp(values.grep),
     timeoutMs,
     workers,
-    bail,
-    debug,
-    list,
-    json,
-    cacheClean,
-    watch,
-    updateSnapshots,
-    coverage,
-    coverageReporters,
-    help,
-    showVersion,
+    bail: values.bail,
+    debug: values.debug ?? false,
+    list: values.list ?? false,
+    json: values.json ?? false,
+    cacheClean: Boolean(values["cache-clean"] || values["clear-cache"]),
+    watch: values.watch ?? false,
+    updateSnapshots: values["update-snapshots"] ?? false,
+    // A reporter turns coverage on, it's no use without it
+    coverage: Boolean(values.coverage || reporters),
+    coverageReporters: reporters,
+    help: values.help ?? false,
+    showVersion: values.version ?? false,
   };
+}
+
+function parsedArgs() {
+  try {
+    return parseArgs(process.argv.slice(2));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`${message}\nRun unrift --help for the options.`);
+    process.exit(1);
+  }
 }
 
 const {
@@ -262,7 +179,7 @@ const {
   coverageReporters,
   help,
   showVersion,
-} = parseArgs(process.argv.slice(2));
+} = parsedArgs();
 
 if (showVersion) {
   console.log(version);

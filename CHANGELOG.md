@@ -12,6 +12,7 @@ Versions are `@unrift/core` / `unrift`.
 - A TypeScript file of the project Node loads, like one a `matchers` module imports, is compiled with esbuild like a bundle and like Vitest, not left to Node's type stripping. An `enum`, a `namespace`, a decorator or an import only used as a type works. Coverage maps it back to its lines. An import, or a `require()`, without an extension, or with `.js` for a `.ts` file, finds it from one
 - An error's stack points at the TypeScript line, a bundled test's too, not the bundle in a temp folder
 - With workers, output written while a file runs is that file's, like Vitest with `isolate: false`. Before, it went to the file whose code started the work, so a pooled connection an earlier file opened printed with that file and a note that it was late
+- The CLI takes `--flag=value` and combined short flags like `-bu`. Before, `--workers=2` or `--config=x` was read as the file pattern. A flag it doesn't know is an error, not the pattern, and `--timeout` and `--workers` must be whole numbers
 
 ## 0.11.2 / 0.12.2 - 2026-11-26
 
