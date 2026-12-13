@@ -422,13 +422,18 @@ for (let i = 0; i < 2; i++) {
     ]);
   });
 
-  it("keeps a timer's output with its file once the worker runs another", () => {
+  it("gives output to the file running when it's written, a note when none is", () => {
     const dir = resolve(process.cwd(), "test/workers/.work/timer");
-    // a finishes first and its worker takes c, a's timer logs while c runs
+    // a waits for b to start, so a's worker takes c. a's timer logs while c
+    // runs, like a pooled connection a used, now used by c. b's logs once
+    // every file is done.
     const specs = {
-      a: `it("a", () => { setTimeout(() => console.log("log: a timer"), 200); });`,
-      b: `it("b", async () => { await wait(1000); console.log("log: b"); });`,
-      c: `it("c", async () => { await wait(500); console.log("log: c"); });`,
+      a: `it("a", async () => { await until("b"); const t = setInterval(() => { if (!existsSync(join(M, "c"))) return; clearInterval(t); console.log("log: a timer"); mark("a logged"); }, 10); });`,
+      // b's late write starts from its afterAll, the last thing its file
+      // does: what's left once it returns takes a few ms, 300 is the
+      // margin, well under the second a worker gets once every file is done
+      b: `it("b", async () => { mark("b"); await until("c done"); console.log("log: b"); }); afterAll(() => { setTimeout(() => console.log("log: b late"), 300); });`,
+      c: `it("c", async () => { mark("c"); await until("a logged"); console.log("log: c"); mark("c done"); });`,
     };
 
     rmSync(dir, { recursive: true, force: true });
@@ -441,7 +446,7 @@ for (let i = 0; i < 2; i++) {
     for (const [name, body] of Object.entries(specs)) {
       writeFileSync(
         join(dir, `test/${name}.spec.ts`),
-        `import { it } from "@unrift/core";\nconst wait = (ms: number) => new Promise((r) => setTimeout(r, ms));\nvoid wait;\n${body}\n`,
+        `import { it, afterAll } from "@unrift/core";\nimport { existsSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nconst M = ${JSON.stringify(dir)};\nconst mark = (name: string) => writeFileSync(join(M, name), "");\nconst until = async (name: string) => { while (!existsSync(join(M, name))) await new Promise((r) => setTimeout(r, 10)); };\n${body}\n`,
       );
     }
 
@@ -462,15 +467,20 @@ for (let i = 0; i < 2; i++) {
       },
     );
 
-    // a was printed already, so it goes out right away, not with c
-    expect(
-      stdout.split("\n").filter((line) => line.startsWith("log:")),
-    ).toEqual(["log: a timer", "log: b", "log: c"]);
-    // With a note that it's a's, not c's
+    // a's timer is c's output, in file order. b's late one goes out right
+    // away, once b is printed.
+    const logs = stdout.split("\n").filter((line) => line.startsWith("log:"));
+
+    expect(logs.filter((line) => line !== "log: b late")).toEqual([
+      "log: b",
+      "log: a timer",
+      "log: c",
+    ]);
+    expect(logs.indexOf("log: b late")).toBeGreaterThan(logs.indexOf("log: b"));
     expect(
       stderr.split("\n").filter((line) => line.startsWith("Output from")),
     ).toEqual([
-      "Output from test/a.spec.ts after its tests were done. Did a test leave a timer running?",
+      "Output from test/b.spec.ts after its tests were done. Did a test leave a timer running?",
     ]);
   });
 
