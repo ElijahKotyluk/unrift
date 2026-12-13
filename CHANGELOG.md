@@ -4,6 +4,12 @@ Versions are `@unrift/core` / `unrift`.
 
 ## Unreleased
 
+- Watch mode reruns for a save made during the first run or while the watchers start, it looks at the files again once they're up. Before, that save was missed
+- Watch mode doesn't rerun for an event for a file that didn't change since the last run started, like Jest. macOS can report a write from before watching started late, or one save twice
+- Breaking: in the test dir, watch mode reruns for a test file, a snapshot, a file the last run used, a new code file like Jest, or one that was there when a run started, a fixture a test reads say. A new data file doesn't rerun until a run uses it. A file a test makes and removes never reruns, before a late macOS event for one could, and a delete reported twice could be missed
+- Watch mode doesn't rerun for what an editor or the OS writes in the test dir, like Vim's swap files or `.DS_Store`
+- Watch mode tells unrift's own writes in a test dir that's a link, an inline snapshot didn't rerun once more
+
 ## 0.11.2 / 0.12.2 - 2026-11-26
 
 - Types work with `moduleResolution` `node16` and `nodenext`. The `.d.ts` files imported each other without `.js`, so TypeScript errored or, with `skipLibCheck`, found no types

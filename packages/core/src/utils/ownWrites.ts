@@ -7,8 +7,23 @@
  * watcher is in the main thread.
  */
 
-import { statSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+
+/**
+ * The path with links resolved. Gone, by the nearest folder that's still
+ * there: a snapshot folder unrift removed with its last file, say.
+ */
+function realPath(path: string): string {
+  try {
+    // The native one, it's called for most paths watch mode looks at
+    return realpathSync.native(path);
+  } catch {
+    const parent = dirname(path);
+
+    return parent === path ? path : join(realPath(parent), basename(path));
+  }
+}
 
 /** Path to its stamp, kept across runs. Only an unchanged path matches. */
 const written = new Map<string, string>();
@@ -26,10 +41,15 @@ function stamp(path: string): string {
 }
 
 function set(path: string) {
-  const entry: [string, string] = [path, stamp(path)];
+  const now = stamp(path);
+  // By its real path too: in a test dir that's a link, a watcher on the
+  // folder it leads to reports it by that
+  const real = realPath(path);
 
-  written.set(entry[0], entry[1]);
-  pending.push(entry);
+  for (const at of real === path ? [path] : [path, real]) {
+    written.set(at, now);
+    pending.push([at, now]);
+  }
 }
 
 /** Call right after writing or removing `path`. */
@@ -57,7 +77,10 @@ export function addWrites(entries: Array<[string, string]>): void {
 
 /** Whether `path` is as unrift left it. */
 export function isOwnWrite(path: string): boolean {
-  const full = resolve(path);
+  // By the path given, or its real one: a write is noted by the path it
+  // was made at, a watcher on a linked folder reports the link
+  const given = resolve(path);
+  const full = written.has(given) ? given : realPath(given);
   const own = written.get(full);
 
   if (own === undefined) return false;

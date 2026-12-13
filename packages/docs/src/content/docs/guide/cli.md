@@ -76,9 +76,13 @@ Tests that don't match show up as skipped so the totals stay the same, and a mat
 
 ## Watch mode
 
-`--watch` reruns when anything in the test dir changes, or a file a TypeScript test or config imports, like your source files. A new import is watched from the run that first loads it.
+`--watch` reruns when a file a run uses changes: a test file, a snapshot, the config, or a file a test or config imports, like your source files. A new import is watched from the run that first loads it. Another file in the test dir reruns once a run started with it there, a fixture a test reads say, but not what an editor or the OS writes next to your files, like Vim's swap files or `.DS_Store`. A new code file reruns, like Jest. A new data file doesn't until a run uses it, so a file a test makes and removes never reruns.
 
-Files imported only by `.js` test files or a `.js` config aren't watched, Node loads those without bundling. A rerun still loads them again, so it runs what's on disk. A `matchers` module is watched.
+A save while a run goes, or before the watchers are up, still reruns once they are, so does a test file deleted then. A file a run used and that's deleted during that run, before it was watched, doesn't: during the first run, or one the run imported for the first time, like a temp file a test imports and removes. An event for a file that's as it was when the last run started, by mtime and size, like one the OS reports late or twice, or a permissions change, doesn't, like Jest. On a file system that keeps times to the second, a save in the same second a run started can look like it was there already and be missed, save again.
+
+A file a test writes in the test dir, and leaves there, is a change like yours: it reruns once after the first run, and on every run if the test writes it each time. While a build fails, so is one anywhere in the config's folder. Write test output somewhere else, like the OS temp folder.
+
+Files Node loads for a `.js` test, without bundling, are watched from the run that loads them too, and a rerun loads them again. Files imported only by a `.js` config aren't. A `matchers` module is watched.
 
 ## Workers
 
