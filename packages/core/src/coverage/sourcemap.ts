@@ -212,3 +212,72 @@ export function dropPrologue(mappings: string): string {
 
   return lines.join(";");
 }
+
+/**
+ * Moves the original columns of one source's line: for text put into that
+ * source before it was compiled, at `column`, `by` long. What points into
+ * the text points at where it was put.
+ */
+export function removeFromSource(
+  mappings: string,
+  source: number,
+  line: number,
+  column: number,
+  by: number,
+): string {
+  // Every field is relative to the one before, so it's all written again:
+  // source, line, column and name as read, and as written
+  const last = [0, 0, 0, 0];
+  const written = [0, 0, 0, 0];
+
+  return mappings
+    .split(";")
+    .map((text) => {
+      let genColumn = 0;
+      let wroteColumn = 0;
+
+      return text
+        .split(",")
+        .map((segment) => {
+          if (!segment) return segment;
+
+          const fields: number[] = [];
+
+          for (let i = 0; i < segment.length; ) {
+            const [value, end] = readOneVlq(segment.slice(i));
+
+            fields.push(value);
+            i += end;
+          }
+
+          genColumn += fields[0];
+
+          const out = [genColumn - wroteColumn];
+
+          wroteColumn = genColumn;
+
+          if (fields.length >= 4) {
+            const at = fields.slice(1).map((v, i) => (last[i] += v));
+            let col = at[2];
+
+            if (at[0] === source && at[1] === line && col >= column) {
+              col = col >= column + by ? col - by : column;
+            }
+
+            out.push(at[0] - written[0], at[1] - written[1], col - written[2]);
+            written[0] = at[0];
+            written[1] = at[1];
+            written[2] = col;
+
+            if (at.length === 4) {
+              out.push(at[3] - written[3]);
+              written[3] = at[3];
+            }
+          }
+
+          return out.map(writeVlq).join("");
+        })
+        .join(",");
+    })
+    .join(";");
+}

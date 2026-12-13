@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import {
   dropPrologue,
   lineStarts,
+  type RawSourceMap,
   readInlineSourceMap,
   shiftColumns,
 } from "../coverage/sourcemap.js";
@@ -341,12 +342,14 @@ function compile(
       throw new SyntaxError(`${path}${at}: ${first.text}`);
     }
 
-    code = result.outputFiles[0].text;
-
-    // Its exports aren't a line or function of the file, for coverage
-    if (format === "commonjs") {
-      code = withMap(code, (mappings) => dropPrologue(mappings));
-    }
+    code = withMap(result.outputFiles[0].text, (map) => ({
+      ...map,
+      // The file as it is, without the marker: inline snapshots check it
+      sourcesContent: [source],
+      // Its exports aren't a line or function of the file, for coverage
+      mappings:
+        format === "commonjs" ? dropPrologue(map.mappings) : map.mappings,
+    }));
 
     compiled.set(path, { key, code });
   }
@@ -370,7 +373,8 @@ function requireByName(code: string, dir: string): string {
   const shifts: Array<{ line: number; column: number; by: number }> = [];
 
   const out = code.replace(
-    /\brequire\((["'])(\.\.?\/[^"']+)\1\)/g,
+    // Not a method, x.require("./a") is some other function
+    /(?<![\w$.])require\((["'])(\.\.?\/[^"']+)\1\)/g,
     (call, quote: string, spec: string, offset: number) => {
       const plain = [
         spec,
@@ -406,17 +410,23 @@ function requireByName(code: string, dir: string): string {
   );
 
   return shifts.length
-    ? withMap(out, (mappings) => shiftColumns(mappings, shifts))
+    ? withMap(out, (map) => ({
+        ...map,
+        mappings: shiftColumns(map.mappings, shifts),
+      }))
     : out;
 }
 
-/** Code with its inline source map's mappings changed. */
-function withMap(code: string, change: (mappings: string) => string): string {
+/** Code with its inline source map changed. */
+function withMap(
+  code: string,
+  change: (map: RawSourceMap) => RawSourceMap & { sourcesContent?: string[] },
+): string {
   const map = readInlineSourceMap(code);
 
   if (!map) return code;
 
-  const mapped = { ...map, mappings: change(map.mappings) };
+  const mapped = change(map);
 
   return code.replace(
     /base64,[A-Za-z0-9+/=]+\s*$/,

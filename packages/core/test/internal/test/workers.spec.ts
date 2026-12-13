@@ -682,10 +682,10 @@ for (let i = 0; i < 2; i++) {
     );
     // Told apart like Node does in a package with no type: CommonJS with
     // import( at a line's start and an import in a comment, and an ES module
-    // with only a top-level await
+    // with only a top-level await. A require() that's a method isn't Node's.
     writeFileSync(
       join(dir, "lib/cjs.ts"),
-      `const os: unknown = require("node:os");\nexports.k = require("./kind").Kind.A;\nasync function later() {\n  return (\n    import("node:path")\n  );\n}\n/*\nimport { old } from "./old";\n*/\nexports.n = 1;\nvoid later;\nvoid os;\n`,
+      `const os: unknown = require("node:os");\nexports.k = require("./kind").Kind.A;\nconst r = { require: (s: string) => s };\nexports.m = r.require("./kind");\nasync function later() {\n  return (\n    import("node:path")\n  );\n}\n/*\nimport { old } from "./old";\n*/\nexports.n = 1;\nvoid later;\nvoid os;\n`,
     );
     writeFileSync(
       join(dir, "lib/tla.ts"),
@@ -708,12 +708,12 @@ for (let i = 0; i < 2; i++) {
     writeFileSync(join(dir, "lib/a.ts"), `exports.u = require("./utils").u;\n`);
     writeFileSync(
       join(dir, "setup.ts"),
-      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport "./lib/side.ts";\nimport { state } from "./state.ts";\nbeforeEach(() => {\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, (globalThis as { esm?: boolean }).esm];\n});\n`,
+      `import { beforeEach } from "@unrift/core";\nimport cjs from "./lib/cjs.ts";\nimport { createRequire } from "node:module";\nconst deco = createRequire(import.meta.url)("./lib/deco.ts");\nimport libA from "./lib/a.ts";\nimport "./lib/tla.ts";\nimport "./lib/side.ts";\nimport { state } from "./state.ts";\nbeforeEach(() => {\n  state.n++;\n  (globalThis as { loaded?: unknown[] }).loaded = [libA.u, cjs.n, cjs.k, deco.deco, (globalThis as { tla?: number }).tla, (globalThis as { esm?: boolean }).esm, cjs.m];\n});\n`,
     );
     // The same state.ts the hook counts in
     writeFileSync(
       join(dir, "test/a.spec.ts"),
-      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nit("a", () => expect([state.n, state.kind, state.label]).toEqual([1, "a", "l"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, true]));\n`,
+      `import { it, expect } from "@unrift/core";\nimport { state } from "../state.ts";\nit("a", () => expect([state.n, state.kind, state.label]).toEqual([1, "a", "l"]));\nit("b", () => expect((globalThis as { loaded?: unknown[] }).loaded).toEqual([1, 1, "a", 1, 1, true, "./kind"]));\n`,
     );
 
     for (const args of [[], ["--workers", "2"]]) {

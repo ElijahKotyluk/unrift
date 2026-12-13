@@ -16,7 +16,11 @@ import os from "node:os";
 import { join, basename, extname, resolve, dirname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { FILE_GLOBALS, fileGlobalsPlugin } from "./fileGlobals.js";
+import {
+  FILE_GLOBALS,
+  fileGlobalsPlugin,
+  withoutFileGlobals,
+} from "./fileGlobals.js";
 import {
   moduleMockCalls,
   moduleMockPlugin,
@@ -552,7 +556,10 @@ export async function toImportUrl(
     // never leaves a half-written file
     const tmp = `${outFile}.${process.pid}.${threadId}.tmp`;
 
-    writeFileSync(tmp, result.outputFiles[0].contents);
+    writeFileSync(
+      tmp,
+      withoutFileGlobals(result.outputFiles[0].text, realOutDir),
+    );
     renameSync(tmp, outFile);
   } catch (err) {
     const errors = (err as { errors?: Array<{ location?: { file: string } }> })
